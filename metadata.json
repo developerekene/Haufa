@@ -1,0 +1,6 @@
+{
+  "name": "Haufa",
+  "description": "WhatsApp-style real-time messaging app featuring end-to-end encryption, phone authentication, group chats, voice & video calling, media sharing, and offline storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "639305584099",
+    "project_id": "haufa-4ac2b",
+    "storage_bucket": "haufa-4ac2b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:639305584099:android:318fbc2be24a1a457ee4d6",
+        "android_client_info": {
+          "package_name": "com.devekene.haufa"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC71LgYJauBUUR_a_RFLsD3P7esLAtNxPE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

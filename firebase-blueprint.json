@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account profile containing PII and messaging token, accessible only to the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "phoneNumber": { "type": "string", "description": "Verified or linked phone number (PII)." },
+        "email": { "type": "string", "description": "Account email address (PII)." },
+        "about": { "type": "string", "description": "User status bio." },
+        "avatarSeed": { "type": "string", "description": "Deterministic avatar color seed." },
+        "fcmToken": { "type": "string", "description": "Firebase Cloud Messaging device token." },
+        "publicKeyBase64": { "type": "string", "description": "ECDH P-256 X.509 public key in Base64 for E2E encryption." },
+        "online": { "type": "boolean", "description": "Online presence flag." },
+        "discoverable": { "type": "boolean", "description": "Whether the user appears in the public directory." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of account creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "displayName", "about", "avatarSeed", "publicKeyBase64", "online", "discoverable", "createdAt", "updatedAt"]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Public, non-PII user card with E2E encryption public key for starting encrypted chats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "about": { "type": "string" },
+        "avatarSeed": { "type": "string" },
+        "publicKeyBase64": { "type": "string" },
+        "online": { "type": "boolean" },
+        "discoverable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "about", "avatarSeed", "publicKeyBase64", "online", "discoverable", "createdAt", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "Saved user contact stored under /users/{userId}/contacts/{contactId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "contactUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "about": { "type": "string" },
+        "publicKeyBase64": { "type": "string" },
+        "verifiedSecurityCode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "contactUid", "displayName", "about", "publicKeyBase64", "verifiedSecurityCode", "createdAt", "updatedAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "1-on-1 or Group conversation room with E2E member public keys and encrypted last message metadata.",
+      "type": "object",
+      "properties": {
+        "chatType": { "type": "string", "enum": ["DIRECT", "GROUP"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "memberNames": { "type": "object" },
+        "memberPublicKeys": { "type": "object" },
+        "lastMessagePreview": { "type": "string" },
+        "lastMessageCiphertext": { "type": "string" },
+        "lastMessageIv": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "CALL", "SYSTEM"] },
+        "pinnedBy": { "type": "array" },
+        "mutedBy": { "type": "array" },
+        "archivedBy": { "type": "array" },
+        "encryptionEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatType", "title", "description", "createdBy", "memberUids", "adminUids", "memberNames", "memberPublicKeys", "lastMessagePreview", "lastMessageCiphertext", "lastMessageIv", "lastMessageSenderId", "lastMessageType", "pinnedBy", "mutedBy", "archivedBy", "encryptionEnabled", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "End-to-end encrypted message in a chat room.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "CALL", "SYSTEM"] },
+        "ciphertext": { "type": "string" },
+        "iv": { "type": "string" },
+        "encryptedKeys": { "type": "object" },
+        "mediaBase64": { "type": "string" },
+        "mediaIv": { "type": "string" },
+        "mediaMimeType": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "deliveryStatus": { "type": "string", "enum": ["SENT", "DELIVERED", "READ"] },
+        "readBy": { "type": "array" },
+        "edited": { "type": "boolean" },
+        "deletedForAll": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "messageType", "ciphertext", "iv", "encryptedKeys", "deliveryStatus", "readBy", "edited", "deletedForAll", "createdAt", "updatedAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "Ephemeral WhatsApp-style status update shared with contacts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "caption": { "type": "string" },
+        "backgroundColorHex": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "viewerUids": { "type": "array" },
+        "visibleToUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "caption", "backgroundColorHex", "viewerUids", "visibleToUids", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "End-to-end encrypted voice or video call signaling and log record.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "callType": { "type": "string", "enum": ["VOICE", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "CONNECTED", "ENDED", "MISSED", "DECLINED"] },
+        "safetyNumber": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "callerName", "calleeId", "calleeName", "participantUids", "callType", "status", "safetyNumber", "durationSeconds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user profile with PII and push token."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "User-scoped saved contacts with verified E2E public keys."
+    },
+    "/user_directory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Public non-PII user directory for E2E key discovery."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Direct and group conversations."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "End-to-end encrypted messages inside a chat."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "User status updates visible to selected contacts."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Voice and video call signaling and history."
+    }
+  }
+}
