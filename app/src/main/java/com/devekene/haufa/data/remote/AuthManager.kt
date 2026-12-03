@@ -52,9 +52,10 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
+    val clientId = runCatching {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    }.getOrNull()?.trim()
+    if (clientId.isNullOrEmpty()) {
         onUnauthenticated()
         return
     }
@@ -90,10 +91,11 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
+    val clientId = runCatching {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    }.getOrNull()?.trim()
+    if (clientId.isNullOrEmpty()) {
+        onAuthError("Google Sign-In is not configured: enable Google provider in Firebase Console and update app/google-services.json, or verify with your Phone Number below.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
