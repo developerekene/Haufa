@@ -186,7 +186,7 @@ fun HomeScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri ->
             if (uri != null) {
-                viewModel.postStatus("Photo update", "#1565C0", uri)
+                viewModel.postStatus("Photo update", "#0A3D91", uri)
             }
         }
     )
@@ -1324,7 +1324,7 @@ private fun StatusComposerDialog(
     onPost: (caption: String, bgHex: String) -> Unit
 ) {
     var caption by remember { mutableStateOf("") }
-    val palette = listOf("#1565C0", "#0284C7", "#1E3A8A", "#0F766E", "#7C3AED")
+    val palette = listOf("#0A3D91", "#0369A1", "#1E3A8A", "#0F766E", "#7C3AED")
     var selectedHex by remember { mutableStateOf(palette.first()) }
 
     AlertDialog(

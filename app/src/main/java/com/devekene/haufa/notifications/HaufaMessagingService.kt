@@ -14,8 +14,8 @@ class HaufaMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.d(TAG, "FCM token refreshed")
-        val uid = Firebase.auth.currentUser?.uid ?: return
         runCatching {
+            val uid = Firebase.auth.currentUser?.uid ?: return
             val dbId = applicationContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(dbId)
             db.collection("users").document(uid)

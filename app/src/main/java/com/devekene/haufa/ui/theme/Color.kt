@@ -2,14 +2,14 @@ package com.devekene.haufa.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Haufa signature White + Blue palette
-val HaufaBluePrimary = Color(0xFF1565C0)
-val HaufaBlueDark = Color(0xFF0D47A1)
-val HaufaBlueBright = Color(0xFF1E88E5)
-val HaufaBlueContainer = Color(0xFFE3F2FD)
-val HaufaBlueOnContainer = Color(0xFF0A2E5C)
+// Haufa signature White + Darker Blue palette
+val HaufaBluePrimary = Color(0xFF0A3D91)
+val HaufaBlueDark = Color(0xFF072B66)
+val HaufaBlueBright = Color(0xFF1557B0)
+val HaufaBlueContainer = Color(0xFFDFE9F7)
+val HaufaBlueOnContainer = Color(0xFF072456)
 
-val HaufaSecondaryBlue = Color(0xFF0284C7)
+val HaufaSecondaryBlue = Color(0xFF0369A1)
 val HaufaSecondaryContainer = Color(0xFFE0F2FE)
 
 val HaufaBackgroundWhite = Color(0xFFFFFFFF)

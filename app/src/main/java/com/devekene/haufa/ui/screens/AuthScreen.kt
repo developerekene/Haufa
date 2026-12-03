@@ -81,7 +81,9 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isGoogleLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -93,14 +95,16 @@ fun AuthScreen(
     var phoneState by remember { mutableStateOf<PhoneVerificationState>(PhoneVerificationState.Idle) }
     var resendSeconds by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+    LaunchedEffect(credentialManager) {
+        if (credentialManager != null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     LaunchedEffect(resendSeconds) {
@@ -163,10 +167,15 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         authError = null
+                        val cm = credentialManager
+                        if (cm == null) {
+                            authError = "Google Sign-In is unavailable on this device. Please verify with your Phone Number below."
+                            return@Button
+                        }
                         isGoogleLoading = true
                         onGoogleSignInClicked(
                             context = context,
-                            credentialManager = credentialManager,
+                            credentialManager = cm,
                             onAuthSuccess = {
                                 isGoogleLoading = false
                                 onAuthSuccess()

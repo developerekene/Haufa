@@ -117,7 +117,7 @@ data class StatusUpdate(
     val userId: String = "",
     val userName: String = "",
     val caption: String = "",
-    val backgroundColorHex: String = "#1565C0",
+    val backgroundColorHex: String = "#0A3D91",
     val imageBase64: String? = null,
     val viewerUids: List<String> = emptyList(),
     val visibleToUids: List<String> = emptyList(),

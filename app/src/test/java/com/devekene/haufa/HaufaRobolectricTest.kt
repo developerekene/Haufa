@@ -120,4 +120,12 @@ class HaufaRobolectricTest {
         composeTestRule.onNodeWithTag("phone_number_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("send_otp_button").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun `main activity launches cleanly without crashing`() {
+        val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        assertTrue(!activity.isFinishing)
+        controller.pause().stop().destroy()
+    }
 }

@@ -4,16 +4,39 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,10 +59,14 @@ import com.devekene.haufa.ui.screens.CallOverlayScreen
 import com.devekene.haufa.ui.screens.ChatDetailScreen
 import com.devekene.haufa.ui.screens.HomeScreen
 import com.devekene.haufa.ui.screens.SettingsScreen
+import com.devekene.haufa.ui.theme.HaufaBluePrimary
+import com.devekene.haufa.ui.theme.HaufaOutline
+import com.devekene.haufa.ui.theme.HaufaTextSecondary
 import com.devekene.haufa.ui.theme.HaufaTheme
 import com.devekene.haufa.ui.viewmodel.ChatDetailViewModel
 import com.devekene.haufa.ui.viewmodel.MainViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestoreSettings
@@ -49,7 +76,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        HaufaNotificationHelper.ensureChannels(this)
+        runCatching { HaufaNotificationHelper.ensureChannels(this) }
         val initialChatId = intent?.getStringExtra("open_chat_id")
         setContent {
             HaufaTheme {
@@ -68,6 +95,16 @@ private object HaufaRoutes {
 
 @Composable
 fun HaufaAppRoot(initialChatId: String? = null) {
+    val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() ||
+            runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
+    }
+    if (!isFirebaseReady) {
+        FirebaseNotConfiguredScreen()
+        return
+    }
+
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
@@ -85,13 +122,86 @@ fun HaufaAppRoot(initialChatId: String? = null) {
 }
 
 @Composable
+private fun FirebaseNotConfiguredScreen() {
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.White),
+        color = Color.White
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_haufa_handshake_1796254381116),
+                    contentDescription = "Haufa logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                )
+                Text(
+                    text = "Firebase Setup Required",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = HaufaBluePrimary,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "This build could not initialize Firebase because google-services.json was missing or did not match package com.devekene.haufa.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = HaufaTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                    border = BorderStroke(1.dp, HaufaOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "1. Download google-services.json for com.devekene.haufa from Firebase Console.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "2. Place it inside the app/ folder in Android Studio.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "3. Sync Gradle and rebuild the APK.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AuthenticatedHaufaNav(
     currentUserId: String,
     initialChatId: String?
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     val navController = rememberNavController()
 
     val mainViewModel: MainViewModel = viewModel(
@@ -101,8 +211,10 @@ private fun AuthenticatedHaufaNav(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId).apply {
-                    firestoreSettings = firestoreSettings {
-                        setLocalCacheSettings(persistentCacheSettings { })
+                    runCatching {
+                        firestoreSettings = firestoreSettings {
+                            setLocalCacheSettings(persistentCacheSettings { })
+                        }
                     }
                 }
                 val cacheDao = HaufaDatabase.getInstance(app).cacheDao()
@@ -123,7 +235,11 @@ private fun AuthenticatedHaufaNav(
     }
 
     val performSignOut: () -> Unit = {
-        signOutUser(credentialManager = credentialManager, scope = scope)
+        if (credentialManager != null) {
+            signOutUser(credentialManager = credentialManager, scope = scope)
+        } else {
+            runCatching { Firebase.auth.signOut() }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
