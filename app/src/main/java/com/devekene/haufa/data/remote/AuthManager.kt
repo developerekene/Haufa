@@ -219,9 +219,11 @@ object PhoneAuthHelper {
                     }
                     raw.contains("canceled by the user", ignoreCase = true) ||
                         raw.contains("CAPTCHA_CHECK_FAILED", ignoreCase = true) ||
+                        raw.contains("MISSING_CLIENT_IDENTIFIER", ignoreCase = true) ||
+                        raw.contains("17048") ||
                         raw.contains("RECAPTCHA", ignoreCase = true) ||
                         raw.contains("Integrity API", ignoreCase = true) -> {
-                        "Verification check was canceled or could not verify via Play Store. Complete the browser check when prompted, or use Sign in with Google / a Firebase Test Phone Number."
+                        "Verification check was canceled or Play Store integrity is unavailable on this device. Let the browser check finish when prompted, update Google Play Store, or sign in with Google above."
                     }
                     else -> {
                         e.localizedMessage ?: "Phone verification failed. Check Firebase Console settings."

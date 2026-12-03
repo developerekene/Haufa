@@ -290,7 +290,7 @@ fun AuthScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Enter your phone number to receive a 6-digit SMS verification code.",
+                                text = "Enter your phone number to receive a 6-digit SMS code. If a verification browser window opens, let it complete instead of closing it.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = HaufaTextSecondary
                             )
