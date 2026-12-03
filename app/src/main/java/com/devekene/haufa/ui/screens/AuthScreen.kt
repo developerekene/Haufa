@@ -65,6 +65,7 @@ import com.devekene.haufa.R
 import com.devekene.haufa.data.remote.PhoneAuthHelper
 import com.devekene.haufa.data.remote.PhoneVerificationState
 import com.devekene.haufa.data.remote.attemptAutoSignIn
+import com.devekene.haufa.data.remote.findActivity
 import com.devekene.haufa.data.remote.onGoogleSignInClicked
 import com.devekene.haufa.ui.theme.HaufaBlueContainer
 import com.devekene.haufa.ui.theme.HaufaBluePrimary
@@ -332,7 +333,7 @@ fun AuthScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        val activity = context as? Activity
+                                        val activity = context.findActivity()
                                         if (activity != null) {
                                             val cleanCode = countryCode.trim().let { if (it.startsWith("+")) it else "+$it" }
                                             PhoneAuthHelper.startPhoneVerification(
@@ -457,10 +458,11 @@ fun AuthScreen(
                                         }
                                         TextButton(
                                             onClick = {
-                                                val activity = context as? Activity ?: return@TextButton
+                                                val activity = context.findActivity() ?: return@TextButton
+                                                val cleanCode = countryCode.trim().let { if (it.startsWith("+")) it else "+$it" }
                                                 PhoneAuthHelper.startPhoneVerification(
                                                     activity = activity,
-                                                    phoneNumber = "$countryCode$phoneInput",
+                                                    phoneNumber = "$cleanCode$phoneInput",
                                                     resendToken = sentState.resendToken,
                                                     onStateChanged = { newState ->
                                                         phoneState = newState

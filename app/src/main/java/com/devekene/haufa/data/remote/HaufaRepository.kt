@@ -21,10 +21,13 @@ import com.devekene.haufa.data.model.StatusUpdate
 import com.devekene.haufa.data.model.UserProfile
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -56,8 +59,15 @@ class HaufaRepository(
         val privateRef = db.collection("users").document(uid)
         val dirRef = db.collection("user_directory").document(uid)
 
+        var currentOp = OperationType.GET
         return try {
-            val existingSnap = privateRef.get().await()
+            val existingSnap = privateRef.getOfflineSafe()
+                ?: return Result.failure(
+                    FirebaseFirestoreException(
+                        "Client is offline and user profile is not cached yet.",
+                        FirebaseFirestoreException.Code.UNAVAILABLE
+                    )
+                )
             val displayName = (existingSnap.getString("displayName")
                 ?: user.displayName
                 ?: user.phoneNumber
@@ -67,7 +77,9 @@ class HaufaRepository(
             val discoverable = existingSnap.getBoolean("discoverable") ?: true
             val phone = (existingSnap.getString("phoneNumber") ?: user.phoneNumber)?.take(30)
             val email = (existingSnap.getString("email") ?: user.email)?.take(120)
+            val cleanFcmToken = fcmToken?.trim()?.takeIf { it.isNotEmpty() }?.take(512)
 
+            currentOp = OperationType.WRITE
             if (!existingSnap.exists()) {
                 val privatePayload = mutableMapOf<String, Any?>(
                     "userId" to uid,
@@ -76,7 +88,7 @@ class HaufaRepository(
                     "email" to email,
                     "about" to about,
                     "avatarSeed" to avatarSeed,
-                    "fcmToken" to fcmToken,
+                    "fcmToken" to cleanFcmToken,
                     "publicKeyBase64" to identityKeyPair.publicKeyBase64,
                     "online" to true,
                     "discoverable" to discoverable,
@@ -88,26 +100,30 @@ class HaufaRepository(
                 val updatePayload = mutableMapOf<String, Any?>(
                     "publicKeyBase64" to identityKeyPair.publicKeyBase64,
                     "online" to true,
-                    "fcmToken" to fcmToken,
+                    "fcmToken" to cleanFcmToken,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null } as Map<String, Any>
                 privateRef.update(updatePayload).await()
             }
 
-            val existingDir = dirRef.get().await()
-            if (!existingDir.exists()) {
-                val dirPayload = mapOf(
-                    "userId" to uid,
-                    "displayName" to displayName,
-                    "about" to about,
-                    "avatarSeed" to avatarSeed,
-                    "publicKeyBase64" to identityKeyPair.publicKeyBase64,
-                    "online" to true,
-                    "discoverable" to discoverable,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                dirRef.set(dirPayload).await()
+            currentOp = OperationType.GET
+            val existingDir = dirRef.getOfflineSafe()
+            currentOp = OperationType.WRITE
+            if (existingDir == null || !existingDir.exists()) {
+                if (existingDir != null) {
+                    val dirPayload = mapOf(
+                        "userId" to uid,
+                        "displayName" to displayName,
+                        "about" to about,
+                        "avatarSeed" to avatarSeed,
+                        "publicKeyBase64" to identityKeyPair.publicKeyBase64,
+                        "online" to true,
+                        "discoverable" to discoverable,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    dirRef.set(dirPayload).await()
+                }
             } else {
                 dirRef.update(
                     mapOf(
@@ -118,8 +134,9 @@ class HaufaRepository(
                 ).await()
             }
 
-            val finalProfile = privateRef.get().await()
-                .toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+            currentOp = OperationType.GET
+            val finalProfile = privateRef.getOfflineSafe()
+                ?.toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
                 ?: UserProfile(
                     id = uid,
                     userId = uid,
@@ -136,7 +153,9 @@ class HaufaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, privateRef.path)
+            if (!isUnavailableError(e)) {
+                handleFirestoreError(e, currentOp, privateRef.path)
+            }
             Result.failure(e)
         }
     }
@@ -265,8 +284,8 @@ class HaufaRepository(
         }
         val path = "users/$uid/contacts/$cleanContactUid"
         return try {
-            val dirSnap = db.collection("user_directory").document(cleanContactUid).get().await()
-            val dirUser = dirSnap.toObject(DirectoryUser::class.java, ServerTimestampBehavior.ESTIMATE)
+            val dirSnap = db.collection("user_directory").document(cleanContactUid).getOfflineSafe()
+            val dirUser = dirSnap?.toObject(DirectoryUser::class.java, ServerTimestampBehavior.ESTIMATE)
             val resolvedName = (dirUser?.displayName ?: fallbackName).trim().take(60)
                 .ifBlank { "Haufa Contact" }
             val resolvedAbout = (dirUser?.about ?: "Hey there! I am using Haufa.").take(140)
@@ -400,13 +419,19 @@ class HaufaRepository(
         val chatId = "direct_${sorted[0]}_${sorted[1]}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
         val docRef = db.collection("chats").document(chatId)
         return try {
-            val existing = docRef.get().await()
+            val existing = docRef.getOfflineSafe()
+                ?: return Result.failure(
+                    FirebaseFirestoreException(
+                        "Connect to the internet to start a new chat.",
+                        FirebaseFirestoreException.Code.UNAVAILABLE
+                    )
+                )
             if (existing.exists()) {
                 return Result.success(chatId)
             }
             val resolvedPeerKey = if (peerPublicKey.isNotBlank()) peerPublicKey else {
-                db.collection("user_directory").document(peerUid).get().await()
-                    .getString("publicKeyBase64").orEmpty()
+                db.collection("user_directory").document(peerUid).getOfflineSafe()
+                    ?.getString("publicKeyBase64").orEmpty()
             }
             val payload = mapOf(
                 "chatType" to ChatType.DIRECT.name,
@@ -966,6 +991,27 @@ class HaufaRepository(
             handleFirestoreError(exceptionToLog, op, path)
         }
         throw error
+    }
+
+    private suspend fun DocumentReference.getOfflineSafe(): DocumentSnapshot? {
+        return try {
+            get(Source.DEFAULT).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isUnavailableError(e)) {
+                runCatching { get(Source.CACHE).await() }.getOrNull()
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun isUnavailableError(error: Throwable): Boolean {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE
     }
 
     private fun pickAvatarSeed(uid: String): String {

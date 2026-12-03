@@ -107,6 +107,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -428,7 +429,8 @@ fun HomeScreen(
                             onChatClick = { onOpenChat(it.chat.id) },
                             onChatLongClick = { chatContextTarget = it },
                             onCreateGroupClick = { showCreateGroupDialog = true },
-                            onStartChatClick = { showNewChatDialog = true }
+                            onStartChatClick = { showNewChatDialog = true },
+                            onRetryClick = viewModel::retryCloudSync
                         )
                         HomeTab.UPDATES -> UpdatesTabContent(
                             statusesState = statusesState,
@@ -634,7 +636,8 @@ private fun ChatsTabContent(
     onChatClick: (ChatSummaryUi) -> Unit,
     onChatLongClick: (ChatSummaryUi) -> Unit,
     onCreateGroupClick: () -> Unit,
-    onStartChatClick: () -> Unit
+    onStartChatClick: () -> Unit,
+    onRetryClick: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -668,8 +671,26 @@ private fun ChatsTabContent(
                 }
             }
             is UiState.Error -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(chatsState.message, color = HaufaDangerRed)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = chatsState.message,
+                        color = HaufaDangerRed,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = onRetryClick,
+                        modifier = Modifier.testTag("retry_sync_button")
+                    ) {
+                        Text("Retry Connection")
+                    }
                 }
             }
             is UiState.Success -> {

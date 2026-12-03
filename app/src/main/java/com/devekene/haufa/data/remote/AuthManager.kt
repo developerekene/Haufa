@@ -2,6 +2,7 @@ package com.devekene.haufa.data.remote
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -39,6 +40,12 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     }
     addAuthStateListener(listener)
     awaitClose { removeAuthStateListener(listener) }
+}
+
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 fun attemptAutoSignIn(
@@ -105,7 +112,7 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val activity = context as? Activity
+            val activity = context.findActivity()
             if (activity == null) {
                 onAuthError("Activity context required for Google Sign-In")
                 return@launch
@@ -209,6 +216,12 @@ object PhoneAuthHelper {
                     raw.contains("TOO_MANY_REQUESTS", ignoreCase = true) ||
                         raw.contains("QUOTA_EXCEEDED", ignoreCase = true) -> {
                         "SMS quota exceeded for this number. Wait a few minutes or use a Firebase Test Phone Number."
+                    }
+                    raw.contains("canceled by the user", ignoreCase = true) ||
+                        raw.contains("CAPTCHA_CHECK_FAILED", ignoreCase = true) ||
+                        raw.contains("RECAPTCHA", ignoreCase = true) ||
+                        raw.contains("Integrity API", ignoreCase = true) -> {
+                        "Verification check was canceled or could not verify via Play Store. Complete the browser check when prompted, or use Sign in with Google / a Firebase Test Phone Number."
                     }
                     else -> {
                         e.localizedMessage ?: "Phone verification failed. Check Firebase Console settings."

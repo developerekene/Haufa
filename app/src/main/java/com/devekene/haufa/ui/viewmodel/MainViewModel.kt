@@ -29,6 +29,8 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -44,6 +47,7 @@ import kotlinx.coroutines.tasks.await
 
 enum class ChatFilterTab { ALL, GROUPS, ARCHIVED }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
     private val repository: HaufaRepository,
     private val preferencesManager: PreferencesManager,
@@ -66,23 +70,37 @@ class MainViewModel(
     private val _activeCall = MutableStateFlow<CallRecord?>(null)
     val activeCall: StateFlow<CallRecord?> = _activeCall.asStateFlow()
 
+    private val _syncGeneration = MutableStateFlow(0)
+
     val notificationsEnabled: StateFlow<Boolean> = preferencesManager.notificationsEnabledFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
     val readReceiptsEnabled: StateFlow<Boolean> = preferencesManager.readReceiptsEnabledFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
-    val myProfile: StateFlow<UserProfile?> = repository.observeMyProfile(currentUserId)
-        .catch { error ->
-            unwrapAndRethrowIfPureCancellation(error, "profile")
+    val myProfile: StateFlow<UserProfile?> = _syncGeneration
+        .flatMapLatest {
+            repository.observeMyProfile(currentUserId)
+                .catch { error ->
+                    unwrapAndRethrowIfPureCancellation(error, "profile")
+                }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    private val rawChatsState: StateFlow<UiState<List<ChatRoom>>> = repository.observeChats(currentUserId)
-        .map<List<ChatRoom>, UiState<List<ChatRoom>>> { UiState.Success(it) }
-        .catch { error ->
-            val root = unwrapAndRethrowIfPureCancellation(error, "chats")
-            emit(UiState.Error(root.message ?: "Unable to sync chats"))
+    private val rawChatsState: StateFlow<UiState<List<ChatRoom>>> = _syncGeneration
+        .flatMapLatest {
+            repository.observeChats(currentUserId)
+                .map<List<ChatRoom>, UiState<List<ChatRoom>>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = unwrapAndRethrowIfPureCancellation(error, "chats")
+                    val firestoreCode = (root as? FirebaseFirestoreException)?.code
+                    val friendlyMessage = if (firestoreCode == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        "Firestore permissions denied. Publish the project's firestore.rules in Firebase Console > Firestore Database > Rules, then tap Retry."
+                    } else {
+                        root.message ?: "Unable to sync chats"
+                    }
+                    emit(UiState.Error(friendlyMessage))
+                }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -171,65 +189,77 @@ class MainViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val contactsState: StateFlow<UiState<List<ContactItem>>> = repository.observeContacts(currentUserId)
-        .map<List<ContactItem>, UiState<List<ContactItem>>> { UiState.Success(it) }
-        .catch { error ->
-            val root = unwrapAndRethrowIfPureCancellation(error, "contacts")
-            emit(UiState.Error(root.message ?: "Unable to load contacts"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val directoryState: StateFlow<UiState<List<DirectoryUser>>> = repository.observeDirectoryUsers()
-        .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { UiState.Success(it) }
-        .catch { error ->
-            val root = unwrapAndRethrowIfPureCancellation(error, "user_directory")
-            emit(UiState.Error(root.message ?: "Unable to load directory"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val statusesState: StateFlow<UiState<List<StatusUpdate>>> = repository.observeStatuses(currentUserId)
-        .map<List<StatusUpdate>, UiState<List<StatusUpdate>>> { UiState.Success(it) }
-        .catch { error ->
-            val root = unwrapAndRethrowIfPureCancellation(error, "statuses")
-            emit(UiState.Error(root.message ?: "Unable to load status updates"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val callsState: StateFlow<UiState<List<CallRecord>>> = repository.observeCalls(currentUserId)
-        .map<List<CallRecord>, UiState<List<CallRecord>>> { calls ->
-            val incomingRinging = calls.firstOrNull {
-                it.calleeId == currentUserId && it.status == CallStatus.RINGING.name
-            }
-            if (incomingRinging != null && _activeCall.value?.id != incomingRinging.id) {
-                _activeCall.value = incomingRinging
-                if (notificationsEnabled.value) {
-                    HaufaNotificationHelper.showIncomingCallNotification(
-                        context = appContext,
-                        notificationId = incomingRinging.id.hashCode(),
-                        callerName = incomingRinging.callerName,
-                        callType = incomingRinging.callType
-                    )
+    val contactsState: StateFlow<UiState<List<ContactItem>>> = _syncGeneration
+        .flatMapLatest {
+            repository.observeContacts(currentUserId)
+                .map<List<ContactItem>, UiState<List<ContactItem>>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = unwrapAndRethrowIfPureCancellation(error, "contacts")
+                    emit(UiState.Error(root.message ?: "Unable to load contacts"))
                 }
-            } else if (_activeCall.value != null) {
-                val updated = calls.firstOrNull { it.id == _activeCall.value?.id }
-                if (updated != null) {
-                    if (updated.status in listOf(
-                            CallStatus.ENDED.name,
-                            CallStatus.DECLINED.name,
-                            CallStatus.MISSED.name
-                        )
-                    ) {
-                        _activeCall.value = null
-                    } else {
-                        _activeCall.value = updated
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val directoryState: StateFlow<UiState<List<DirectoryUser>>> = _syncGeneration
+        .flatMapLatest {
+            repository.observeDirectoryUsers()
+                .map<List<DirectoryUser>, UiState<List<DirectoryUser>>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = unwrapAndRethrowIfPureCancellation(error, "user_directory")
+                    emit(UiState.Error(root.message ?: "Unable to load directory"))
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val statusesState: StateFlow<UiState<List<StatusUpdate>>> = _syncGeneration
+        .flatMapLatest {
+            repository.observeStatuses(currentUserId)
+                .map<List<StatusUpdate>, UiState<List<StatusUpdate>>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = unwrapAndRethrowIfPureCancellation(error, "statuses")
+                    emit(UiState.Error(root.message ?: "Unable to load status updates"))
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val callsState: StateFlow<UiState<List<CallRecord>>> = _syncGeneration
+        .flatMapLatest {
+            repository.observeCalls(currentUserId)
+                .map<List<CallRecord>, UiState<List<CallRecord>>> { calls ->
+                    val incomingRinging = calls.firstOrNull {
+                        it.calleeId == currentUserId && it.status == CallStatus.RINGING.name
                     }
+                    if (incomingRinging != null && _activeCall.value?.id != incomingRinging.id) {
+                        _activeCall.value = incomingRinging
+                        if (notificationsEnabled.value) {
+                            HaufaNotificationHelper.showIncomingCallNotification(
+                                context = appContext,
+                                notificationId = incomingRinging.id.hashCode(),
+                                callerName = incomingRinging.callerName,
+                                callType = incomingRinging.callType
+                            )
+                        }
+                    } else if (_activeCall.value != null) {
+                        val updated = calls.firstOrNull { it.id == _activeCall.value?.id }
+                        if (updated != null) {
+                            if (updated.status in listOf(
+                                    CallStatus.ENDED.name,
+                                    CallStatus.DECLINED.name,
+                                    CallStatus.MISSED.name
+                                )
+                            ) {
+                                _activeCall.value = null
+                            } else {
+                                _activeCall.value = updated
+                            }
+                        }
+                    }
+                    UiState.Success(calls)
                 }
-            }
-            UiState.Success(calls)
-        }
-        .catch { error ->
-            val root = unwrapAndRethrowIfPureCancellation(error, "calls")
-            emit(UiState.Error(root.message ?: "Unable to load calls"))
+                .catch { error ->
+                    val root = unwrapAndRethrowIfPureCancellation(error, "calls")
+                    emit(UiState.Error(root.message ?: "Unable to load calls"))
+                }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -247,99 +277,108 @@ class MainViewModel(
             runCatching {
                 FirebaseMessaging.getInstance().subscribeToTopic("user_$currentUserId").await()
             }
-            repository.ensureUserProvisioned(kp, fcmToken)
-                .onFailure { e ->
-                    Log.w(TAG, "Profile provisioning deferred (offline or retrying): ${e.message}")
-                }
+            for (attempt in 1..3) {
+                if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) break
+                val result = repository.ensureUserProvisioned(kp, fcmToken)
+                if (result.isSuccess) break
+                val err = result.exceptionOrNull()
+                val fsCode = generateSequence(err) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()?.code
+                Log.w(TAG, "Profile provisioning deferred (attempt $attempt): ${err?.message}")
+                if (fsCode == FirebaseFirestoreException.Code.PERMISSION_DENIED) break
+                if (attempt < 3) delay(4000L * attempt)
+            }
         }
     }
 
+    fun retryCloudSync() {
+        _syncGeneration.value += 1
+        initializeIdentityAndProfile()
+    }
+
     private fun startNotificationWatchers() {
-        // Watch chats in viewModelScope so notifications trigger even while app is backgrounded or on another screen
+        // Reuse shared rawChatsState in viewModelScope so notifications trigger without opening a duplicate listener
         viewModelScope.launch {
             var initializedBaseline = false
             var lastSeenMs = preferencesManager.getLastNotifiedMessageMs(currentUserId)
-            repository.observeChats(currentUserId)
-                .catch { error ->
-                    unwrapAndRethrowIfPureCancellation(error, "chat_notifications")
-                }
-                .collect { chats ->
-                    if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) return@collect
-                    val latestChatMs = chats.maxOfOrNull { (it.updatedAt ?: it.createdAt)?.toDate()?.time ?: 0L } ?: 0L
-                    if (!initializedBaseline) {
-                        initializedBaseline = true
-                        if (lastSeenMs == 0L && latestChatMs > 0L) {
-                            lastSeenMs = latestChatMs
-                            preferencesManager.setLastNotifiedMessageMs(currentUserId, latestChatMs)
-                            return@collect
-                        }
-                    }
-                    if (!notificationsEnabled.value) {
-                        if (latestChatMs > lastSeenMs) {
-                            lastSeenMs = latestChatMs
-                            preferencesManager.setLastNotifiedMessageMs(currentUserId, latestChatMs)
-                        }
+            rawChatsState.collect { state ->
+                if (state !is UiState.Success) return@collect
+                val chats = state.data
+                if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) return@collect
+                val latestChatMs = chats.maxOfOrNull { (it.updatedAt ?: it.createdAt)?.toDate()?.time ?: 0L } ?: 0L
+                if (!initializedBaseline) {
+                    initializedBaseline = true
+                    if (lastSeenMs == 0L && latestChatMs > 0L) {
+                        lastSeenMs = latestChatMs
+                        preferencesManager.setLastNotifiedMessageMs(currentUserId, latestChatMs)
                         return@collect
                     }
-                    var newestNotified = lastSeenMs
-                    for (chat in chats) {
-                        if (currentUserId in chat.mutedBy) continue
-                        val msgMs = (chat.updatedAt ?: chat.createdAt)?.toDate()?.time ?: 0L
-                        if (msgMs > lastSeenMs &&
-                            chat.lastMessageSenderId.isNotBlank() &&
-                            chat.lastMessageSenderId != currentUserId
-                        ) {
-                            val viewingThisChat = ActiveChatTracker.isAppInForeground &&
-                                ActiveChatTracker.activeChatId == chat.id
-                            if (!viewingThisChat) {
-                                val senderTitle = if (chat.chatType == ChatType.GROUP.name) {
-                                    chat.title.ifBlank { "Group Chat" }
-                                } else {
-                                    chat.memberNames[chat.lastMessageSenderId] ?: chat.title.ifBlank { "Haufa" }
-                                }
-                                HaufaNotificationHelper.showMessageNotification(
-                                    context = appContext,
-                                    notificationId = chat.id.hashCode(),
-                                    senderName = senderTitle,
-                                    messagePreview = chat.lastMessagePreview.ifBlank { "New message" },
-                                    chatId = chat.id
-                                )
-                            }
-                            if (msgMs > newestNotified) newestNotified = msgMs
-                        }
+                }
+                if (!notificationsEnabled.value) {
+                    if (latestChatMs > lastSeenMs) {
+                        lastSeenMs = latestChatMs
+                        preferencesManager.setLastNotifiedMessageMs(currentUserId, latestChatMs)
                     }
-                    if (newestNotified > lastSeenMs) {
-                        lastSeenMs = newestNotified
-                        preferencesManager.setLastNotifiedMessageMs(currentUserId, newestNotified)
+                    return@collect
+                }
+                var newestNotified = lastSeenMs
+                for (chat in chats) {
+                    if (currentUserId in chat.mutedBy) continue
+                    val msgMs = (chat.updatedAt ?: chat.createdAt)?.toDate()?.time ?: 0L
+                    if (msgMs > lastSeenMs &&
+                        chat.lastMessageSenderId.isNotBlank() &&
+                        chat.lastMessageSenderId != currentUserId
+                    ) {
+                        val viewingThisChat = ActiveChatTracker.isAppInForeground &&
+                            ActiveChatTracker.activeChatId == chat.id
+                        if (!viewingThisChat) {
+                            val senderTitle = if (chat.chatType == ChatType.GROUP.name) {
+                                chat.title.ifBlank { "Group Chat" }
+                            } else {
+                                chat.memberNames[chat.lastMessageSenderId] ?: chat.title.ifBlank { "Haufa" }
+                            }
+                            HaufaNotificationHelper.showMessageNotification(
+                                context = appContext,
+                                notificationId = chat.id.hashCode(),
+                                senderName = senderTitle,
+                                messagePreview = chat.lastMessagePreview.ifBlank { "New message" },
+                                chatId = chat.id
+                            )
+                        }
+                        if (msgMs > newestNotified) newestNotified = msgMs
                     }
                 }
+                if (newestNotified > lastSeenMs) {
+                    lastSeenMs = newestNotified
+                    preferencesManager.setLastNotifiedMessageMs(currentUserId, newestNotified)
+                }
+            }
         }
 
-        // Watch calls in viewModelScope so incoming call alerts fire even in background
+        // Reuse shared callsState in viewModelScope so incoming call alerts fire in background without duplicate listeners
         viewModelScope.launch {
-            repository.observeCalls(currentUserId)
-                .catch { error ->
-                    unwrapAndRethrowIfPureCancellation(error, "call_notifications")
+            callsState.collect { state ->
+                if (state !is UiState.Success) return@collect
+                val calls = state.data
+                if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) return@collect
+                val incoming = calls.firstOrNull {
+                    it.calleeId == currentUserId && it.status == CallStatus.RINGING.name
                 }
-                .collect { calls ->
-                    if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) return@collect
-                    val incoming = calls.firstOrNull {
-                        it.calleeId == currentUserId && it.status == CallStatus.RINGING.name
-                    }
-                    if (incoming != null && notificationsEnabled.value) {
-                        val alreadyNotified = incoming.id in preferencesManager.getNotifiedCallIds(currentUserId)
-                        if (!alreadyNotified && !ActiveChatTracker.isAppInForeground) {
-                            HaufaNotificationHelper.showIncomingCallNotification(
-                                context = appContext,
-                                notificationId = incoming.id.hashCode(),
-                                callerName = incoming.callerName,
-                                callType = incoming.callType,
-                                callId = incoming.id
-                            )
-                            preferencesManager.markCallNotified(currentUserId, incoming.id)
-                        }
+                if (incoming != null && notificationsEnabled.value) {
+                    val alreadyNotified = incoming.id in preferencesManager.getNotifiedCallIds(currentUserId)
+                    if (!alreadyNotified && !ActiveChatTracker.isAppInForeground) {
+                        HaufaNotificationHelper.showIncomingCallNotification(
+                            context = appContext,
+                            notificationId = incoming.id.hashCode(),
+                            callerName = incoming.callerName,
+                            callType = incoming.callType,
+                            callId = incoming.id
+                        )
+                        preferencesManager.markCallNotified(currentUserId, incoming.id)
                     }
                 }
+            }
         }
     }
 

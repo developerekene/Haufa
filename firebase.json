@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-haufa-daf8961d-98e9-4888-9860-8c6e2a51043b",
+      "database": "(default)",
       "rules": "firestore.rules"
     }
   ],
