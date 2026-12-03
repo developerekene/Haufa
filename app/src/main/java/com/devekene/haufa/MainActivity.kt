@@ -1,9 +1,14 @@
 package com.devekene.haufa
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,11 +28,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +46,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -53,6 +64,8 @@ import com.devekene.haufa.data.local.PreferencesManager
 import com.devekene.haufa.data.remote.HaufaRepository
 import com.devekene.haufa.data.remote.authStateFlow
 import com.devekene.haufa.data.remote.signOutUser
+import com.devekene.haufa.notifications.ActiveChatTracker
+import com.devekene.haufa.notifications.HaufaBackgroundSyncWorker
 import com.devekene.haufa.notifications.HaufaNotificationHelper
 import com.devekene.haufa.ui.screens.AuthScreen
 import com.devekene.haufa.ui.screens.CallOverlayScreen
@@ -71,17 +84,32 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
+import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity : ComponentActivity() {
+    private var pendingChatId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         runCatching { HaufaNotificationHelper.ensureChannels(this) }
-        val initialChatId = intent?.getStringExtra("open_chat_id")
+        pendingChatId = intent?.getStringExtra("open_chat_id")
         setContent {
             HaufaTheme {
-                HaufaAppRoot(initialChatId = initialChatId)
+                HaufaAppRoot(
+                    initialChatId = pendingChatId,
+                    onInitialChatHandled = { pendingChatId = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val chatId = intent.getStringExtra("open_chat_id")
+        if (!chatId.isNullOrBlank()) {
+            pendingChatId = chatId
         }
     }
 }
@@ -94,8 +122,27 @@ private object HaufaRoutes {
 }
 
 @Composable
-fun HaufaAppRoot(initialChatId: String? = null) {
+fun HaufaAppRoot(
+    initialChatId: String? = null,
+    onInitialChatHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> ActiveChatTracker.isAppInForeground = true
+                Lifecycle.Event.ON_STOP -> ActiveChatTracker.isAppInForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ActiveChatTracker.isAppInForeground = false
+        }
+    }
+
     val isFirebaseReady = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() ||
             runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
@@ -115,7 +162,8 @@ fun HaufaAppRoot(initialChatId: String? = null) {
         key(user.uid) {
             AuthenticatedHaufaNav(
                 currentUserId = user.uid,
-                initialChatId = initialChatId
+                initialChatId = initialChatId,
+                onInitialChatHandled = onInitialChatHandled
             )
         }
     }
@@ -195,7 +243,8 @@ private fun FirebaseNotConfiguredScreen() {
 @Composable
 private fun AuthenticatedHaufaNav(
     currentUserId: String,
-    initialChatId: String?
+    initialChatId: String?,
+    onInitialChatHandled: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -225,16 +274,36 @@ private fun AuthenticatedHaufaNav(
         }
     )
 
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            mainViewModel.setNotificationsEnabled(granted)
+        }
+    )
+
+    LaunchedEffect(currentUserId) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !HaufaNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val myProfile by mainViewModel.myProfile.collectAsStateWithLifecycle()
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
 
     LaunchedEffect(initialChatId) {
         if (!initialChatId.isNullOrBlank()) {
-            navController.navigate(HaufaRoutes.chat(initialChatId))
+            navController.navigate(HaufaRoutes.chat(initialChatId)) {
+                launchSingleTop = true
+            }
+            onInitialChatHandled()
         }
     }
 
     val performSignOut: () -> Unit = {
+        HaufaBackgroundSyncWorker.cancel(context)
+        runCatching { FirebaseMessaging.getInstance().unsubscribeFromTopic("user_$currentUserId") }
         if (credentialManager != null) {
             signOutUser(credentialManager = credentialManager, scope = scope)
         } else {
@@ -265,6 +334,14 @@ private fun AuthenticatedHaufaNav(
                 arguments = listOf(navArgument("chatId") { type = NavType.StringType })
             ) { backStackEntry ->
                 val chatId = backStackEntry.arguments?.getString("chatId").orEmpty()
+                DisposableEffect(chatId) {
+                    ActiveChatTracker.activeChatId = chatId
+                    onDispose {
+                        if (ActiveChatTracker.activeChatId == chatId) {
+                            ActiveChatTracker.activeChatId = null
+                        }
+                    }
+                }
                 val detailViewModel: ChatDetailViewModel = viewModel(
                     key = "${currentUserId}_$chatId",
                     factory = viewModelFactory {

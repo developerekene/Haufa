@@ -19,9 +19,13 @@ import com.devekene.haufa.data.model.StatusUpdate
 import com.devekene.haufa.data.model.UiState
 import com.devekene.haufa.data.model.UserProfile
 import com.devekene.haufa.data.remote.HaufaRepository
+import com.devekene.haufa.notifications.ActiveChatTracker
+import com.devekene.haufa.notifications.HaufaBackgroundSyncWorker
 import com.devekene.haufa.notifications.HaufaNotificationHelper
 import com.devekene.haufa.utils.MediaUtils
+import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
@@ -231,6 +235,8 @@ class MainViewModel(
 
     init {
         initializeIdentityAndProfile()
+        HaufaBackgroundSyncWorker.schedule(appContext)
+        startNotificationWatchers()
     }
 
     private fun initializeIdentityAndProfile() {
@@ -238,9 +244,101 @@ class MainViewModel(
             val kp = preferencesManager.getOrCreateIdentityKeyPair(currentUserId, repository.cryptoManager)
             _identityKeyPair.value = kp
             val fcmToken = runCatching { FirebaseMessaging.getInstance().token.await() }.getOrNull()
+            runCatching {
+                FirebaseMessaging.getInstance().subscribeToTopic("user_$currentUserId").await()
+            }
             repository.ensureUserProvisioned(kp, fcmToken)
                 .onFailure { e ->
                     Log.w(TAG, "Profile provisioning deferred (offline or retrying): ${e.message}")
+                }
+        }
+    }
+
+    private fun startNotificationWatchers() {
+        // Watch chats in viewModelScope so notifications trigger even while app is backgrounded or on another screen
+        viewModelScope.launch {
+            var initializedBaseline = false
+            var lastSeenMs = preferencesManager.getLastNotifiedMessageMs(currentUserId)
+            repository.observeChats(currentUserId)
+                .catch { error ->
+                    unwrapAndRethrowIfPureCancellation(error, "chat_notifications")
+                }
+                .collect { chats ->
+                    if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) return@collect
+                    val latestChatMs = chats.maxOfOrNull { (it.updatedAt ?: it.createdAt)?.toDate()?.time ?: 0L } ?: 0L
+                    if (!initializedBaseline) {
+                        initializedBaseline = true
+                        if (lastSeenMs == 0L && latestChatMs > 0L) {
+                            lastSeenMs = latestChatMs
+                            preferencesManager.setLastNotifiedMessageMs(currentUserId, latestChatMs)
+                            return@collect
+                        }
+                    }
+                    if (!notificationsEnabled.value) {
+                        if (latestChatMs > lastSeenMs) {
+                            lastSeenMs = latestChatMs
+                            preferencesManager.setLastNotifiedMessageMs(currentUserId, latestChatMs)
+                        }
+                        return@collect
+                    }
+                    var newestNotified = lastSeenMs
+                    for (chat in chats) {
+                        if (currentUserId in chat.mutedBy) continue
+                        val msgMs = (chat.updatedAt ?: chat.createdAt)?.toDate()?.time ?: 0L
+                        if (msgMs > lastSeenMs &&
+                            chat.lastMessageSenderId.isNotBlank() &&
+                            chat.lastMessageSenderId != currentUserId
+                        ) {
+                            val viewingThisChat = ActiveChatTracker.isAppInForeground &&
+                                ActiveChatTracker.activeChatId == chat.id
+                            if (!viewingThisChat) {
+                                val senderTitle = if (chat.chatType == ChatType.GROUP.name) {
+                                    chat.title.ifBlank { "Group Chat" }
+                                } else {
+                                    chat.memberNames[chat.lastMessageSenderId] ?: chat.title.ifBlank { "Haufa" }
+                                }
+                                HaufaNotificationHelper.showMessageNotification(
+                                    context = appContext,
+                                    notificationId = chat.id.hashCode(),
+                                    senderName = senderTitle,
+                                    messagePreview = chat.lastMessagePreview.ifBlank { "New message" },
+                                    chatId = chat.id
+                                )
+                            }
+                            if (msgMs > newestNotified) newestNotified = msgMs
+                        }
+                    }
+                    if (newestNotified > lastSeenMs) {
+                        lastSeenMs = newestNotified
+                        preferencesManager.setLastNotifiedMessageMs(currentUserId, newestNotified)
+                    }
+                }
+        }
+
+        // Watch calls in viewModelScope so incoming call alerts fire even in background
+        viewModelScope.launch {
+            repository.observeCalls(currentUserId)
+                .catch { error ->
+                    unwrapAndRethrowIfPureCancellation(error, "call_notifications")
+                }
+                .collect { calls ->
+                    if (runCatching { Firebase.auth.currentUser?.uid }.getOrNull() != currentUserId) return@collect
+                    val incoming = calls.firstOrNull {
+                        it.calleeId == currentUserId && it.status == CallStatus.RINGING.name
+                    }
+                    if (incoming != null && notificationsEnabled.value) {
+                        val alreadyNotified = incoming.id in preferencesManager.getNotifiedCallIds(currentUserId)
+                        if (!alreadyNotified && !ActiveChatTracker.isAppInForeground) {
+                            HaufaNotificationHelper.showIncomingCallNotification(
+                                context = appContext,
+                                notificationId = incoming.id.hashCode(),
+                                callerName = incoming.callerName,
+                                callType = incoming.callType,
+                                callId = incoming.id
+                            )
+                            preferencesManager.markCallNotified(currentUserId, incoming.id)
+                        }
+                    }
                 }
         }
     }
