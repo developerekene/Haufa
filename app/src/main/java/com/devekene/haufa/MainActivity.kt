@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +81,7 @@ import com.devekene.haufa.ui.viewmodel.ChatDetailViewModel
 import com.devekene.haufa.ui.viewmodel.MainViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestoreSettings
@@ -143,12 +145,17 @@ fun HaufaAppRoot(
         }
     }
 
-    val isFirebaseReady = remember(context) {
-        FirebaseApp.getApps(context).isNotEmpty() ||
-            runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
+    val appContext = remember(context) { context.applicationContext ?: context }
+    var initAttempt by remember { mutableStateOf(0) }
+    val firebaseInitError = remember(appContext, initAttempt) {
+        checkOrInitializeFirebase(appContext)
     }
-    if (!isFirebaseReady) {
-        FirebaseNotConfiguredScreen()
+    if (firebaseInitError != null) {
+        FirebaseNotConfiguredScreen(
+            packageName = appContext.packageName,
+            diagnostic = firebaseInitError,
+            onRetry = { initAttempt += 1 }
+        )
         return
     }
 
@@ -169,8 +176,32 @@ fun HaufaAppRoot(
     }
 }
 
+private fun checkOrInitializeFirebase(appContext: android.content.Context): String? {
+    if (FirebaseApp.getApps(appContext).isNotEmpty()) return null
+    return try {
+        val defaultInit = FirebaseApp.initializeApp(appContext)
+        if (defaultInit != null || FirebaseApp.getApps(appContext).isNotEmpty()) {
+            return null
+        }
+        val options = FirebaseOptions.fromResource(appContext)
+        if (options == null) {
+            "Firebase resource values (google_app_id / project_id) were not compiled into this APK for package '${appContext.packageName}'."
+        } else {
+            FirebaseApp.initializeApp(appContext, options)
+            if (FirebaseApp.getApps(appContext).isNotEmpty()) null
+            else "FirebaseApp.initializeApp returned null for package '${appContext.packageName}'."
+        }
+    } catch (e: Exception) {
+        "Firebase init failed (${e::class.java.simpleName}): ${e.localizedMessage ?: "unknown error"}"
+    }
+}
+
 @Composable
-private fun FirebaseNotConfiguredScreen() {
+private fun FirebaseNotConfiguredScreen(
+    packageName: String,
+    diagnostic: String,
+    onRetry: () -> Unit
+) {
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -206,7 +237,7 @@ private fun FirebaseNotConfiguredScreen() {
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "This build could not initialize Firebase because google-services.json was missing or did not match package com.devekene.haufa.",
+                    text = diagnostic,
                     style = MaterialTheme.typography.bodyMedium,
                     color = HaufaTextSecondary,
                     textAlign = TextAlign.Center
@@ -222,18 +253,21 @@ private fun FirebaseNotConfiguredScreen() {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "1. Download google-services.json for com.devekene.haufa from Firebase Console.",
+                            text = "1. Place google-services.json (matching $packageName) directly inside the app/ folder.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            text = "2. Place it inside the app/ folder in Android Studio.",
+                            text = "2. Run Build > Clean Project, then Build > Rebuild Project in Android Studio (or regenerate the APK).",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            text = "3. Sync Gradle and rebuild the APK.",
+                            text = "3. Uninstall any older build from your device before installing the new APK.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                }
+                Button(onClick = onRetry) {
+                    Text("Retry")
                 }
             }
         }
