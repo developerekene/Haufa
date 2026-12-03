@@ -334,9 +334,10 @@ fun AuthScreen(
                                     onClick = {
                                         val activity = context as? Activity
                                         if (activity != null) {
+                                            val cleanCode = countryCode.trim().let { if (it.startsWith("+")) it else "+$it" }
                                             PhoneAuthHelper.startPhoneVerification(
                                                 activity = activity,
-                                                phoneNumber = "$countryCode$phoneInput",
+                                                phoneNumber = "$cleanCode$phoneInput",
                                                 onStateChanged = { newState ->
                                                     phoneState = newState
                                                     if (newState is PhoneVerificationState.CodeSent) {

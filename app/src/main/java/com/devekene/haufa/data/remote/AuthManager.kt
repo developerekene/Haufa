@@ -16,6 +16,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
@@ -191,12 +192,27 @@ object PhoneAuthHelper {
             }
 
             override fun onVerificationFailed(e: FirebaseException) {
-                val hint = if (e.message?.contains("auth", ignoreCase = true) == true ||
-                    e.message?.contains("operation-not-allowed", ignoreCase = true) == true
-                ) {
-                    "Phone Sign-In requires enabling the Phone provider in Firebase Console. You can sign in immediately using Continue with Google above."
-                } else {
-                    e.localizedMessage ?: "Phone verification failed. Try Continue with Google."
+                val raw = "${(e as? FirebaseAuthException)?.errorCode.orEmpty()} ${e.message.orEmpty()}"
+                val hint = when {
+                    raw.contains("BILLING_NOT_ENABLED", ignoreCase = true) ||
+                        raw.contains("17499") -> {
+                        "Live SMS OTP requires Firebase Blaze billing. For free testing, add a Test Phone Number & code in Firebase Console > Authentication > Sign-in method > Phone."
+                    }
+                    raw.contains("INVALID_CERT_HASH", ignoreCase = true) ||
+                        raw.contains("APP_NOT_AUTHORIZED", ignoreCase = true) -> {
+                        "App SHA-1/SHA-256 certificate is not registered in Firebase Console Project Settings for com.devekene.haufa."
+                    }
+                    raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
+                        raw.contains("17006") -> {
+                        "Phone Sign-In is disabled in Firebase Console. Enable Phone under Authentication > Sign-in method."
+                    }
+                    raw.contains("TOO_MANY_REQUESTS", ignoreCase = true) ||
+                        raw.contains("QUOTA_EXCEEDED", ignoreCase = true) -> {
+                        "SMS quota exceeded for this number. Wait a few minutes or use a Firebase Test Phone Number."
+                    }
+                    else -> {
+                        e.localizedMessage ?: "Phone verification failed. Check Firebase Console settings."
+                    }
                 }
                 onStateChanged(PhoneVerificationState.Error(hint))
             }
@@ -209,15 +225,19 @@ object PhoneAuthHelper {
             }
         }
 
-        val builder = PhoneAuthOptions.newBuilder(Firebase.auth)
-            .setPhoneNumber(cleaned)
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(activity)
-            .setCallbacks(callbacks)
-        if (resendToken != null) {
-            builder.setForceResendingToken(resendToken)
+        runCatching {
+            val builder = PhoneAuthOptions.newBuilder(Firebase.auth)
+                .setPhoneNumber(cleaned)
+                .setTimeout(60L, TimeUnit.SECONDS)
+                .setActivity(activity)
+                .setCallbacks(callbacks)
+            if (resendToken != null) {
+                builder.setForceResendingToken(resendToken)
+            }
+            PhoneAuthProvider.verifyPhoneNumber(builder.build())
+        }.onFailure { e ->
+            onStateChanged(PhoneVerificationState.Error(e.localizedMessage ?: "Unable to start phone verification"))
         }
-        PhoneAuthProvider.verifyPhoneNumber(builder.build())
     }
 
     suspend fun verifyOtpCode(
