@@ -262,7 +262,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = "Share your Haufa ID so friends can add you and verify your ECDH P-256 identity key:",
+                            text = "Share your Haufa ID so friends can add you and verify your security code:",
                             style = MaterialTheme.typography.bodySmall,
                             color = HaufaTextSecondary
                         )

@@ -476,7 +476,7 @@ fun ChatDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "AES-256-GCM Ciphertext Preview:",
+                        text = "Encrypted Message Preview:",
                         style = MaterialTheme.typography.labelMedium,
                         color = HaufaBluePrimary
                     )
@@ -537,7 +537,7 @@ fun ChatDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Every message and image in \"$displayTitle\" is encrypted on-device with ECDH P-256 + AES-256-GCM.",
+                        text = "Messages, images, and calls in \"$displayTitle\" are end-to-end encrypted. Only people in this chat can read or listen to them.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Surface(
