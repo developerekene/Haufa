@@ -2,12 +2,10 @@ package com.devekene.haufa.ui.viewmodel
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.devekene.haufa.crypto.Base64Codec
 import com.devekene.haufa.crypto.IdentityKeyPair
-import com.devekene.haufa.data.local.CachedMessageEntity
+import com.devekene.haufa.data.local.HaufaRepository
 import com.devekene.haufa.data.local.PreferencesManager
 import com.devekene.haufa.data.model.ChatMessage
 import com.devekene.haufa.data.model.ChatRoom
@@ -15,12 +13,7 @@ import com.devekene.haufa.data.model.DecryptedMessageUi
 import com.devekene.haufa.data.model.DeliveryStatus
 import com.devekene.haufa.data.model.MessageType
 import com.devekene.haufa.data.model.UiState
-import com.devekene.haufa.data.remote.HaufaRepository
-import com.devekene.haufa.notifications.HaufaNotificationHelper
 import com.devekene.haufa.utils.MediaUtils
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,103 +44,29 @@ class ChatDetailViewModel(
     private val _events = MutableSharedFlow<String>()
     val events = _events.asSharedFlow()
 
-    private val notifiedMessageIds = mutableSetOf<String>()
-
     val chatState: StateFlow<UiState<ChatRoom?>> = repository.observeChat(chatId)
         .map<ChatRoom?, UiState<ChatRoom?>> { UiState.Success(it) }
-        .catch { error ->
-            val root = unwrapAndRethrowIfPureCancellation(error, "chat")
-            emit(UiState.Error(root.message ?: "Unable to load chat"))
-        }
+        .catch { error -> emit(UiState.Error(error.message ?: "Unable to load chat")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    private val remoteMessagesState: StateFlow<UiState<List<ChatMessage>>> =
+    private val localMessagesState: StateFlow<UiState<List<ChatMessage>>> =
         repository.observeMessages(chatId, currentUserId)
             .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
-            .catch { error ->
-                val root = unwrapAndRethrowIfPureCancellation(error, "messages")
-                emit(UiState.Error(root.message ?: "Unable to load messages"))
-            }
+            .catch { error -> emit(UiState.Error(error.message ?: "Unable to load messages")) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    private val cachedMessages = repository.observeCachedMessages(chatId, currentUserId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val messagesState: StateFlow<UiState<List<DecryptedMessageUi>>> = combine(
         chatState,
-        remoteMessagesState,
-        cachedMessages,
+        localMessagesState,
         _identityKeyPair
-    ) { chatUi, msgUi, localCache, keys ->
+    ) { chatUi, msgUi, keys ->
         val chat = (chatUi as? UiState.Success)?.data
         when (msgUi) {
-            is UiState.Loading -> {
-                if (localCache.isNotEmpty()) {
-                    UiState.Success(localCache.map { it.toDecryptedUi() })
-                } else {
-                    UiState.Loading
-                }
-            }
-            is UiState.Error -> {
-                if (localCache.isNotEmpty()) {
-                    UiState.Success(localCache.map { it.toDecryptedUi() })
-                } else {
-                    msgUi
-                }
-            }
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> msgUi
             is UiState.Success -> {
-                val remoteMessages = msgUi.data
-                val decryptedList = remoteMessages.map { msg ->
+                val decryptedList = msgUi.data.map { msg ->
                     decryptMessageItem(msg, chat, keys)
-                }
-                // Cache decrypted items offline in Room
-                if (decryptedList.isNotEmpty()) {
-                    viewModelScope.launch {
-                        repository.cacheDecryptedMessages(
-                            uid = currentUserId,
-                            chatId = chatId,
-                            messages = decryptedList.map { item ->
-                                CachedMessageEntity(
-                                    id = item.id,
-                                    chatId = chatId,
-                                    ownerUid = currentUserId,
-                                    senderId = item.senderId,
-                                    senderName = item.senderName,
-                                    messageType = item.messageType.name,
-                                    decryptedText = item.text,
-                                    mediaUriOrBase64 = item.mediaBytes?.let { Base64Codec.encode(it) },
-                                    deliveryStatus = item.deliveryStatus.name,
-                                    replyToPreview = item.replyToPreview,
-                                    createdAtMillis = item.timestampMillis,
-                                    pendingSync = false,
-                                    edited = item.edited,
-                                    deletedForAll = item.deletedForAll
-                                )
-                            }
-                        )
-                    }
-                }
-                // Mark unread incoming messages as READ & show local notification for newly arrived ones
-                val unread = remoteMessages.filter {
-                    it.senderId != currentUserId && currentUserId !in it.readBy
-                }
-                if (unread.isNotEmpty()) {
-                    viewModelScope.launch {
-                        repository.markMessagesAsRead(chatId, unread)
-                    }
-                    unread.lastOrNull()?.let { newest ->
-                        if (notifiedMessageIds.add(newest.id)) {
-                            val decryptedPreview = decryptedList.lastOrNull { it.id == newest.id }?.text
-                                ?: "New encrypted message"
-                            HaufaNotificationHelper.showMessageNotification(
-                                context = appContext,
-                                notificationId = newest.id.hashCode(),
-                                senderName = newest.senderName,
-                                messagePreview = decryptedPreview,
-                                chatId = chatId
-                            )
-                        }
-                    }
                 }
                 UiState.Success(decryptedList)
             }
@@ -175,6 +94,7 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             _isSending.value = true
             repository.sendEncryptedTextMessage(
+                ownerUid = currentUserId,
                 chat = chat,
                 senderName = senderName,
                 identityKeyPair = keys,
@@ -200,13 +120,14 @@ class ChatDetailViewModel(
                 return@launch
             }
             repository.sendEncryptedImageMessage(
+                ownerUid = currentUserId,
                 chat = chat,
                 senderName = senderName,
                 identityKeyPair = keys,
                 caption = caption,
                 jpegBytes = jpegBytes
             ).onFailure { e ->
-                _events.emit(e.localizedMessage ?: "Failed to send encrypted photo")
+                _events.emit(e.localizedMessage ?: "Failed to send photo")
             }
             _isSending.value = false
         }
@@ -214,9 +135,8 @@ class ChatDetailViewModel(
 
     fun deleteMessageForEveryone(messageId: String) {
         val chat = (chatState.value as? UiState.Success)?.data ?: return
-        val keys = _identityKeyPair.value ?: return
         viewModelScope.launch {
-            repository.deleteMessageForEveryone(chat, messageId, keys)
+            repository.deleteMessageForEveryone(currentUserId, chat, messageId)
                 .onFailure { e -> _events.emit(e.localizedMessage ?: "Could not delete message") }
         }
     }
@@ -227,8 +147,8 @@ class ChatDetailViewModel(
         keys: IdentityKeyPair?
     ): DecryptedMessageUi {
         val type = enumValues<MessageType>().firstOrNull { it.name == msg.messageType } ?: MessageType.TEXT
-        val status = enumValues<DeliveryStatus>().firstOrNull { it.name == msg.deliveryStatus } ?: DeliveryStatus.SENT
-        val millis = (msg.createdAt ?: msg.updatedAt ?: Timestamp.now()).toDate().time
+        val status = enumValues<DeliveryStatus>().firstOrNull { it.name == msg.deliveryStatus } ?: DeliveryStatus.READ
+        val millis = msg.createdAtMillis
 
         if (msg.deletedForAll) {
             return DecryptedMessageUi(
@@ -249,7 +169,9 @@ class ChatDetailViewModel(
             )
         }
 
-        val senderPubKey = chat?.memberPublicKeys?.get(msg.senderId).orEmpty()
+        val senderPubKey = chat?.memberPublicKeys?.get(msg.senderId)
+            ?: keys?.publicKeyBase64.orEmpty()
+
         val decryptedText = if (keys != null && senderPubKey.isNotBlank() && msg.ciphertext.isNotBlank()) {
             runCatching {
                 repository.cryptoManager.decryptMessage(
@@ -260,9 +182,9 @@ class ChatDetailViewModel(
                     myPrivateKeyBase64 = keys.privateKeyBase64,
                     senderPublicKeyBase64 = senderPubKey
                 )
-            }.getOrElse { "🔒 Encrypted message (key rotated)" }
+            }.getOrElse { "Encrypted message" }
         } else {
-            "🔒 Encrypted message"
+            "Encrypted message"
         }
 
         val mediaBytes = if (
@@ -299,42 +221,5 @@ class ChatDetailViewModel(
             deletedForAll = msg.deletedForAll,
             timestampMillis = millis
         )
-    }
-
-    private fun CachedMessageEntity.toDecryptedUi(): DecryptedMessageUi {
-        val type = enumValues<MessageType>().firstOrNull { it.name == messageType } ?: MessageType.TEXT
-        val status = enumValues<DeliveryStatus>().firstOrNull { it.name == deliveryStatus } ?: DeliveryStatus.SENT
-        val media = mediaUriOrBase64?.let { runCatching { Base64Codec.decode(it) }.getOrNull() }
-        return DecryptedMessageUi(
-            id = id,
-            chatId = chatId,
-            senderId = senderId,
-            senderName = senderName,
-            messageType = type,
-            text = decryptedText,
-            ciphertextPreview = "(Cached offline)",
-            mediaBytes = media,
-            replyToMessageId = null,
-            replyToPreview = replyToPreview,
-            deliveryStatus = status,
-            edited = edited,
-            deletedForAll = deletedForAll,
-            timestampMillis = createdAtMillis,
-            pendingSync = pendingSync
-        )
-    }
-
-    private fun unwrapAndRethrowIfPureCancellation(error: Throwable, tag: String): Throwable {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val root = firestoreError ?: error
-        Log.w(TAG, "Error observing $tag", root)
-        return root
-    }
-
-    companion object {
-        private const val TAG = "ChatDetailVM"
     }
 }

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.CallReceived
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
@@ -122,7 +123,6 @@ import com.devekene.haufa.data.model.ChatSummaryUi
 import com.devekene.haufa.data.model.ChatType
 import com.devekene.haufa.data.model.ContactItem
 import com.devekene.haufa.data.model.DeliveryStatus
-import com.devekene.haufa.data.model.DirectoryUser
 import com.devekene.haufa.data.model.StatusUpdate
 import com.devekene.haufa.data.model.UiState
 import com.devekene.haufa.ui.components.DeliveryTicks
@@ -171,7 +171,6 @@ fun HomeScreen(
     val chatFilter by viewModel.chatFilter.collectAsStateWithLifecycle()
     val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
     val contactsState by viewModel.contactsState.collectAsStateWithLifecycle()
-    val directoryState by viewModel.directoryState.collectAsStateWithLifecycle()
     val statusesState by viewModel.statusesState.collectAsStateWithLifecycle()
     val callsState by viewModel.callsState.collectAsStateWithLifecycle()
 
@@ -313,7 +312,7 @@ fun HomeScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Sign Out", color = HaufaDangerRed) },
+                                    text = { Text("Switch Profile", color = HaufaDangerRed) },
                                     onClick = {
                                         menuExpanded = false
                                         onSignOut()
@@ -429,8 +428,7 @@ fun HomeScreen(
                             onChatClick = { onOpenChat(it.chat.id) },
                             onChatLongClick = { chatContextTarget = it },
                             onCreateGroupClick = { showCreateGroupDialog = true },
-                            onStartChatClick = { showNewChatDialog = true },
-                            onRetryClick = viewModel::retryCloudSync
+                            onStartChatClick = { showNewChatDialog = true }
                         )
                         HomeTab.UPDATES -> UpdatesTabContent(
                             statusesState = statusesState,
@@ -454,15 +452,15 @@ fun HomeScreen(
                         )
                         HomeTab.CONTACTS -> ContactsTabContent(
                             contactsState = contactsState,
-                            directoryState = directoryState,
                             onStartChat = { uid, name, pubKey ->
                                 viewModel.openDirectChat(uid, name, pubKey, onOpenChat)
                             },
                             onStartCall = { uid, name, pubKey, type ->
                                 viewModel.initiateCall(uid, name, pubKey, type)
                             },
-                            onAddFromDirectory = { dir ->
-                                viewModel.addContact(dir.userId, dir.displayName, null)
+                            onAddContactClick = { showAddContactDialog = true },
+                            onDeleteContact = { contact ->
+                                viewModel.deleteContact(contact)
                             },
                             onVerifySafetyNumber = { contact ->
                                 verifyContactTarget = contact
@@ -478,10 +476,8 @@ fun HomeScreen(
 
     if (showNewChatDialog) {
         val contacts = (contactsState as? UiState.Success)?.data.orEmpty()
-        val directory = (directoryState as? UiState.Success)?.data.orEmpty()
         NewChatDialog(
             contacts = contacts,
-            directory = directory,
             onDismiss = { showNewChatDialog = false },
             onSelectPeer = { uid, name, pubKey ->
                 showNewChatDialog = false
@@ -490,6 +486,10 @@ fun HomeScreen(
             onCreateGroup = {
                 showNewChatDialog = false
                 showCreateGroupDialog = true
+            },
+            onAddContact = {
+                showNewChatDialog = false
+                showAddContactDialog = true
             }
         )
     }
@@ -509,9 +509,9 @@ fun HomeScreen(
     if (showAddContactDialog) {
         AddContactDialog(
             onDismiss = { showAddContactDialog = false },
-            onAdd = { uid, name, phone ->
+            onAdd = { name, phone, about ->
                 showAddContactDialog = false
-                viewModel.addContact(uid, name, phone)
+                viewModel.addContact(name, phone, about)
             }
         )
     }
@@ -618,6 +618,17 @@ fun HomeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(if (target.isArchived) "Unarchive Chat" else "Archive Chat")
                     }
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteChat(target.chat)
+                            chatContextTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = HaufaDangerRed)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Delete Chat", color = HaufaDangerRed)
+                    }
                 }
             },
             confirmButton = {
@@ -636,8 +647,7 @@ private fun ChatsTabContent(
     onChatClick: (ChatSummaryUi) -> Unit,
     onChatLongClick: (ChatSummaryUi) -> Unit,
     onCreateGroupClick: () -> Unit,
-    onStartChatClick: () -> Unit,
-    onRetryClick: () -> Unit
+    onStartChatClick: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -684,13 +694,6 @@ private fun ChatsTabContent(
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = onRetryClick,
-                        modifier = Modifier.testTag("retry_sync_button")
-                    ) {
-                        Text("Retry Connection")
-                    }
                 }
             }
             is UiState.Success -> {
@@ -929,7 +932,7 @@ private fun UpdatesTabContent(
                                 )
                             }
                             Text(
-                                text = formatChatTimestamp((status.createdAt)?.toDate()?.time ?: 0L),
+                                text = formatChatTimestamp(status.createdAtMillis),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = HaufaTextSecondary
                             )
@@ -1037,15 +1040,13 @@ private fun CallsTabContent(
 @Composable
 private fun ContactsTabContent(
     contactsState: UiState<List<ContactItem>>,
-    directoryState: UiState<List<DirectoryUser>>,
     onStartChat: (uid: String, name: String, pubKey: String) -> Unit,
     onStartCall: (uid: String, name: String, pubKey: String, callType: CallType) -> Unit,
-    onAddFromDirectory: (DirectoryUser) -> Unit,
+    onAddContactClick: () -> Unit,
+    onDeleteContact: (ContactItem) -> Unit,
     onVerifySafetyNumber: (ContactItem) -> Unit
 ) {
     val contacts = (contactsState as? UiState.Success)?.data.orEmpty()
-    val directory = (directoryState as? UiState.Success)?.data.orEmpty()
-    val savedUids = remember(contacts) { contacts.map { it.contactUid }.toSet() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1053,16 +1054,61 @@ private fun ContactsTabContent(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("Saved Contacts (${contacts.size})", style = MaterialTheme.typography.labelLarge, color = HaufaBluePrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Saved Contacts (${contacts.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = HaufaBluePrimary
+                )
+                OutlinedButton(onClick = onAddContactClick) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Contact")
+                }
+            }
         }
 
         if (contacts.isEmpty()) {
             item {
-                Text(
-                    "No saved contacts yet. Add someone below from the Haufa Directory or by Haufa ID.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HaufaTextSecondary
-                )
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                    border = BorderStroke(1.dp, HaufaOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Contacts,
+                            contentDescription = null,
+                            tint = HaufaBluePrimary.copy(alpha = 0.5f),
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = "No contacts saved yet",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Add contacts to start private chats, group conversations, and calls.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HaufaTextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(onClick = onAddContactClick) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add First Contact")
+                        }
+                    }
+                }
             }
         } else {
             items(contacts, key = { it.contactUid }) { contact ->
@@ -1095,7 +1141,7 @@ private fun ContactsTabContent(
                                 }
                             }
                             Text(
-                                contact.about.ifBlank { "Available" },
+                                contact.phoneNumber?.takeIf { it.isNotBlank() } ?: contact.about.ifBlank { "Available" },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = HaufaTextSecondary,
                                 maxLines = 1,
@@ -1108,43 +1154,9 @@ private fun ContactsTabContent(
                         IconButton(onClick = { onStartCall(contact.contactUid, contact.displayName, contact.publicKeyBase64, CallType.VOICE) }) {
                             Icon(Icons.Filled.Call, contentDescription = "Voice call", tint = HaufaBluePrimary)
                         }
-                    }
-                }
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("Haufa Public Directory", style = MaterialTheme.typography.labelLarge, color = HaufaBluePrimary)
-        }
-
-        val discoverable = directory.filter { it.userId !in savedUids }
-        if (discoverable.isEmpty()) {
-            item {
-                Text(
-                    "Other discoverable Haufa users will appear here automatically.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = HaufaTextSecondary
-                )
-            }
-        } else {
-            items(discoverable, key = { it.userId }) { user ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HaufaAvatar(name = user.displayName, size = 44.dp, isOnline = user.online)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(user.displayName, style = MaterialTheme.typography.titleMedium)
-                        Text(user.about, style = MaterialTheme.typography.bodySmall, color = HaufaTextSecondary, maxLines = 1)
-                    }
-                    OutlinedButton(onClick = { onAddFromDirectory(user) }) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add")
+                        IconButton(onClick = { onDeleteContact(contact) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Remove contact", tint = HaufaTextSecondary)
+                        }
                     }
                 }
             }
@@ -1155,15 +1167,15 @@ private fun ContactsTabContent(
 @Composable
 private fun NewChatDialog(
     contacts: List<ContactItem>,
-    directory: List<DirectoryUser>,
     onDismiss: () -> Unit,
     onSelectPeer: (uid: String, name: String, pubKey: String) -> Unit,
-    onCreateGroup: () -> Unit
+    onCreateGroup: () -> Unit,
+    onAddContact: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        title = { Text("Start Encrypted Chat") },
+        title = { Text("Start Private Chat") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
@@ -1172,31 +1184,40 @@ private fun NewChatDialog(
                 ) {
                     Icon(Icons.Filled.GroupAdd, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Create New Encrypted Group")
+                    Text("Create New Group")
                 }
                 HorizontalDivider(color = HaufaOutline)
-                val allPeers = contacts.map { Triple(it.contactUid, it.displayName, it.publicKeyBase64) } +
-                    directory.filter { d -> contacts.none { it.contactUid == d.userId } }
-                        .map { Triple(it.userId, it.displayName, it.publicKeyBase64) }
-                if (allPeers.isEmpty()) {
-                    Text(
-                        "No contacts yet. Add a contact by Haufa ID in the Contacts tab.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HaufaTextSecondary
-                    )
+                if (contacts.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "No contacts yet. Add a contact to start a conversation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HaufaTextSecondary
+                        )
+                        Button(
+                            onClick = onAddContact,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Contact")
+                        }
+                    }
                 } else {
                     LazyColumn(modifier = Modifier.height(220.dp)) {
-                        items(allPeers, key = { it.first }) { (uid, name, pubKey) ->
+                        items(contacts, key = { it.contactUid }) { contact ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectPeer(uid, name, pubKey) }
+                                    .clickable {
+                                        onSelectPeer(contact.contactUid, contact.displayName, contact.publicKeyBase64)
+                                    }
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                HaufaAvatar(name = name, size = 38.dp)
+                                HaufaAvatar(name = contact.displayName, size = 38.dp)
                                 Spacer(Modifier.width(10.dp))
-                                Text(name, style = MaterialTheme.typography.bodyLarge)
+                                Text(contact.displayName, style = MaterialTheme.typography.bodyLarge)
                             }
                         }
                     }
@@ -1289,29 +1310,22 @@ private fun CreateGroupDialog(
 @Composable
 private fun AddContactDialog(
     onDismiss: () -> Unit,
-    onAdd: (uid: String, name: String, phone: String?) -> Unit
+    onAdd: (name: String, phone: String?, about: String) -> Unit
 ) {
-    var uidInput by remember { mutableStateOf("") }
     var nameInput by remember { mutableStateOf("") }
     var phoneInput by remember { mutableStateOf("") }
+    var aboutInput by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        title = { Text("Add Haufa Contact") },
+        title = { Text("Add Contact") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
-                    value = uidInput,
-                    onValueChange = { uidInput = it.take(128) },
-                    label = { Text("Contact Haufa ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("add_contact_uid_input")
-                )
-                OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it.take(60) },
-                    label = { Text("Display Name") },
+                    label = { Text("Contact Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("add_contact_name_input")
                 )
@@ -1320,14 +1334,21 @@ private fun AddContactDialog(
                     onValueChange = { phoneInput = it.take(30) },
                     label = { Text("Phone Number (optional)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("add_contact_phone_input")
+                )
+                OutlinedTextField(
+                    value = aboutInput,
+                    onValueChange = { aboutInput = it.take(100) },
+                    label = { Text("Note / About (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("add_contact_about_input")
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onAdd(uidInput, nameInput, phoneInput) },
-                enabled = uidInput.isNotBlank(),
+                onClick = { onAdd(nameInput, phoneInput, aboutInput) },
+                enabled = nameInput.isNotBlank(),
                 modifier = Modifier.testTag("confirm_add_contact_button")
             ) {
                 Text("Save Contact")

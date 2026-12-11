@@ -9,25 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,14 +24,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -61,12 +40,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.devekene.haufa.data.local.HaufaDatabase
+import com.devekene.haufa.data.local.HaufaRepository
 import com.devekene.haufa.data.local.PreferencesManager
-import com.devekene.haufa.data.remote.HaufaRepository
-import com.devekene.haufa.data.remote.authStateFlow
-import com.devekene.haufa.data.remote.signOutUser
 import com.devekene.haufa.notifications.ActiveChatTracker
-import com.devekene.haufa.notifications.HaufaBackgroundSyncWorker
 import com.devekene.haufa.notifications.HaufaNotificationHelper
 import com.devekene.haufa.ui.screens.AuthScreen
 import com.devekene.haufa.ui.screens.CallOverlayScreen
@@ -74,19 +50,11 @@ import com.devekene.haufa.ui.screens.ChatDetailScreen
 import com.devekene.haufa.ui.screens.HomeScreen
 import com.devekene.haufa.ui.screens.SettingsScreen
 import com.devekene.haufa.ui.theme.HaufaBluePrimary
-import com.devekene.haufa.ui.theme.HaufaOutline
-import com.devekene.haufa.ui.theme.HaufaTextSecondary
 import com.devekene.haufa.ui.theme.HaufaTheme
 import com.devekene.haufa.ui.viewmodel.ChatDetailViewModel
 import com.devekene.haufa.ui.viewmodel.MainViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.firestoreSettings
-import com.google.firebase.firestore.persistentCacheSettings
-import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private var pendingChatId by mutableStateOf<String?>(null)
@@ -123,6 +91,8 @@ private object HaufaRoutes {
     fun chat(chatId: String) = "chat/$chatId"
 }
 
+private const val SESSION_LOADING = "__SESSION_LOADING__"
+
 @Composable
 fun HaufaAppRoot(
     initialChatId: String? = null,
@@ -146,145 +116,72 @@ fun HaufaAppRoot(
     }
 
     val appContext = remember(context) { context.applicationContext ?: context }
-    var initAttempt by remember { mutableStateOf(0) }
-    val firebaseInitError = remember(appContext, initAttempt) {
-        checkOrInitializeFirebase(appContext)
-    }
-    if (firebaseInitError != null) {
-        FirebaseNotConfiguredScreen(
-            packageName = appContext.packageName,
-            diagnostic = firebaseInitError,
-            onRetry = { initAttempt += 1 }
-        )
-        return
-    }
+    val prefs = remember(appContext) { PreferencesManager(appContext) }
+    val db = remember(appContext) { HaufaDatabase.getInstance(appContext) }
+    val repository = remember(db) { HaufaRepository(db.haufaDao()) }
+    val scope = rememberCoroutineScope()
 
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
+    val sessionUserId by prefs.currentUserIdFlow().collectAsStateWithLifecycle(initialValue = SESSION_LOADING)
+    var isCreatingProfile by remember { mutableStateOf(false) }
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            AuthenticatedHaufaNav(
-                currentUserId = user.uid,
-                initialChatId = initialChatId,
-                onInitialChatHandled = onInitialChatHandled
-            )
-        }
-    }
-}
-
-private fun checkOrInitializeFirebase(appContext: android.content.Context): String? {
-    if (FirebaseApp.getApps(appContext).isNotEmpty()) return null
-    return try {
-        val defaultInit = FirebaseApp.initializeApp(appContext)
-        if (defaultInit != null || FirebaseApp.getApps(appContext).isNotEmpty()) {
-            return null
-        }
-        val options = FirebaseOptions.fromResource(appContext)
-        if (options == null) {
-            "Firebase resource values (google_app_id / project_id) were not compiled into this APK for package '${appContext.packageName}'."
-        } else {
-            FirebaseApp.initializeApp(appContext, options)
-            if (FirebaseApp.getApps(appContext).isNotEmpty()) null
-            else "FirebaseApp.initializeApp returned null for package '${appContext.packageName}'."
-        }
-    } catch (e: Exception) {
-        "Firebase init failed (${e::class.java.simpleName}): ${e.localizedMessage ?: "unknown error"}"
-    }
-}
-
-@Composable
-private fun FirebaseNotConfiguredScreen(
-    packageName: String,
-    diagnostic: String,
-    onRetry: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White),
-        color = Color.White
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
+    when {
+        sessionUserId == SESSION_LOADING -> {
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 460.dp)
-                    .fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .fillMaxSize()
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_haufa_handshake_1796254381116),
-                    contentDescription = "Haufa logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                )
-                Text(
-                    text = "Firebase Setup Required",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = HaufaBluePrimary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = diagnostic,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HaufaTextSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
-                    border = BorderStroke(1.dp, HaufaOutline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "1. Place google-services.json (matching $packageName) directly inside the app/ folder.",
-                            style = MaterialTheme.typography.bodySmall
+                CircularProgressIndicator(color = HaufaBluePrimary)
+            }
+        }
+        sessionUserId.isNullOrBlank() -> {
+            AuthScreen(
+                isCreatingProfile = isCreatingProfile,
+                onSetupComplete = { name, phone, about ->
+                    isCreatingProfile = true
+                    scope.launch {
+                        val userId = "local_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                        val keys = prefs.getOrCreateIdentityKeyPair(userId, repository.cryptoManager)
+                        repository.createOrEnsureProfile(
+                            userId = userId,
+                            displayName = name,
+                            phoneNumber = phone,
+                            about = about,
+                            publicKeyBase64 = keys.publicKeyBase64
                         )
-                        Text(
-                            text = "2. Run Build > Clean Project, then Build > Rebuild Project in Android Studio (or regenerate the APK).",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "3. Uninstall any older build from your device before installing the new APK.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        prefs.setCurrentUserId(userId)
+                        isCreatingProfile = false
                     }
                 }
-                Button(onClick = onRetry) {
-                    Text("Retry")
-                }
+            )
+        }
+        else -> {
+            val activeUserId = sessionUserId!!
+            key(activeUserId) {
+                LocalHaufaNav(
+                    currentUserId = activeUserId,
+                    initialChatId = initialChatId,
+                    onInitialChatHandled = onInitialChatHandled,
+                    onSignOut = {
+                        scope.launch {
+                            prefs.setCurrentUserId(null)
+                        }
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AuthenticatedHaufaNav(
+private fun LocalHaufaNav(
     currentUserId: String,
     initialChatId: String?,
-    onInitialChatHandled: () -> Unit
+    onInitialChatHandled: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) {
-        runCatching { CredentialManager.create(context) }.getOrNull()
-    }
     val navController = rememberNavController()
 
     val mainViewModel: MainViewModel = viewModel(
@@ -292,17 +189,9 @@ private fun AuthenticatedHaufaNav(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId).apply {
-                    runCatching {
-                        firestoreSettings = firestoreSettings {
-                            setLocalCacheSettings(persistentCacheSettings { })
-                        }
-                    }
-                }
-                val cacheDao = HaufaDatabase.getInstance(app).cacheDao()
+                val dao = HaufaDatabase.getInstance(app).haufaDao()
                 val prefs = PreferencesManager(app)
-                val repo = HaufaRepository(db, Firebase.auth, cacheDao)
+                val repo = HaufaRepository(dao)
                 MainViewModel(repo, prefs, app, currentUserId)
             }
         }
@@ -335,16 +224,6 @@ private fun AuthenticatedHaufaNav(
         }
     }
 
-    val performSignOut: () -> Unit = {
-        HaufaBackgroundSyncWorker.cancel(context)
-        runCatching { FirebaseMessaging.getInstance().unsubscribeFromTopic("user_$currentUserId") }
-        if (credentialManager != null) {
-            signOutUser(credentialManager = credentialManager, scope = scope)
-        } else {
-            runCatching { Firebase.auth.signOut() }
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
@@ -359,7 +238,7 @@ private fun AuthenticatedHaufaNav(
                     onOpenSettings = {
                         navController.navigate(HaufaRoutes.SETTINGS)
                     },
-                    onSignOut = performSignOut
+                    onSignOut = onSignOut
                 )
             }
 
@@ -381,11 +260,9 @@ private fun AuthenticatedHaufaNav(
                     factory = viewModelFactory {
                         initializer {
                             val app = checkNotNull(this[APPLICATION_KEY])
-                            val databaseId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(databaseId)
-                            val cacheDao = HaufaDatabase.getInstance(app).cacheDao()
+                            val dao = HaufaDatabase.getInstance(app).haufaDao()
                             val prefs = PreferencesManager(app)
-                            val repo = HaufaRepository(db, Firebase.auth, cacheDao)
+                            val repo = HaufaRepository(dao)
                             ChatDetailViewModel(repo, prefs, app, chatId, currentUserId)
                         }
                     }
@@ -405,7 +282,7 @@ private fun AuthenticatedHaufaNav(
                 SettingsScreen(
                     viewModel = mainViewModel,
                     onBack = { navController.popBackStack() },
-                    onSignOut = performSignOut
+                    onSignOut = onSignOut
                 )
             }
         }

@@ -2,7 +2,7 @@
     <string name="app_name">Haufa</string>
     <string name="welcome_title">Welcome to Haufa</string>
     <string name="welcome_subtitle">Fast, private, end-to-end encrypted messaging &amp; calls</string>
-    <string name="sign_in_google">Continue with Google</string>
+    <string name="continue_to_haufa">Get Started</string>
     <string name="tab_chats">Chats</string>
     <string name="tab_updates">Updates</string>
     <string name="tab_calls">Calls</string>

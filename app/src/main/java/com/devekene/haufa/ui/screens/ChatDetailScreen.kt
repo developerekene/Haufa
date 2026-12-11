@@ -486,7 +486,7 @@ fun ChatDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = msg.ciphertextPreview.ifBlank { "(Cached locally)" },
+                            text = msg.ciphertextPreview.ifBlank { "Encrypted payload" },
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                             modifier = Modifier.padding(8.dp)
                         )
@@ -696,13 +696,6 @@ private fun MessageBubble(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (message.pendingSync) {
-                        Text(
-                            text = "Offline queued",
-                            fontSize = 10.sp,
-                            color = HaufaTextSecondary
-                        )
-                    }
                     Text(
                         text = formatMessageTime(message.timestampMillis),
                         style = MaterialTheme.typography.labelSmall,

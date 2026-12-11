@@ -1,7 +1,5 @@
 package com.devekene.haufa.ui.screens
 
-import android.app.Activity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,97 +21,50 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.devekene.haufa.R
-import com.devekene.haufa.data.remote.PhoneAuthHelper
-import com.devekene.haufa.data.remote.PhoneVerificationState
-import com.devekene.haufa.data.remote.attemptAutoSignIn
-import com.devekene.haufa.data.remote.findActivity
-import com.devekene.haufa.data.remote.onGoogleSignInClicked
 import com.devekene.haufa.ui.theme.HaufaBlueContainer
 import com.devekene.haufa.ui.theme.HaufaBluePrimary
-import com.devekene.haufa.ui.theme.HaufaOnlineGreen
 import com.devekene.haufa.ui.theme.HaufaOutline
 import com.devekene.haufa.ui.theme.HaufaTextSecondary
-import com.devekene.haufa.ui.theme.JetBrainsMonoFamily
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    isCreatingProfile: Boolean = false,
+    onSetupComplete: (displayName: String, phoneNumber: String?, about: String) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) {
-        runCatching { CredentialManager.create(context) }.getOrNull()
-    }
-
-    var isGoogleLoading by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-
-    var showPhoneAuth by remember { mutableStateOf(false) }
-    var countryCode by remember { mutableStateOf("+1") }
-    var phoneInput by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
-    var phoneState by remember { mutableStateOf<PhoneVerificationState>(PhoneVerificationState.Idle) }
-    var resendSeconds by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(credentialManager) {
-        if (credentialManager != null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = onAuthSuccess,
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
-    LaunchedEffect(resendSeconds) {
-        if (resendSeconds > 0) {
-            delay(1000L)
-            resendSeconds -= 1
-        }
-    }
+    var displayName by remember { mutableStateOf("") }
+    var phoneNumber by remember { mutableStateOf("") }
+    var aboutText by remember { mutableStateOf("Hey there! I am using Haufa.") }
 
     Surface(
         modifier = Modifier
@@ -162,355 +113,136 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-                // Primary Google Sign-In via Credential Manager
-                Button(
-                    onClick = {
-                        authError = null
-                        val cm = credentialManager
-                        if (cm == null) {
-                            authError = "Google Sign-In is unavailable on this device. Please verify with your Phone Number below."
-                            return@Button
-                        }
-                        isGoogleLoading = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = cm,
-                            onAuthSuccess = {
-                                isGoogleLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isGoogleLoading = false
-                                authError = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isGoogleLoading = false
-                            }
-                        )
-                    },
-                    enabled = !isGoogleLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("google_sign_in_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = HaufaBluePrimary,
-                        contentColor = Color.White
-                    )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                    border = BorderStroke(1.dp, HaufaOutline)
                 ) {
-                    if (isGoogleLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("Signing in...", style = MaterialTheme.typography.labelLarge)
-                    } else {
-                        Text(
-                            text = stringResource(R.string.sign_in_google),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-
-                if (authError != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
-                        border = BorderStroke(1.dp, Color(0xFFFECACA)),
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = authError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFB91C1C),
-                            modifier = Modifier.padding(12.dp)
+                            text = "Create Your Profile",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = HaufaBluePrimary
                         )
+
+                        OutlinedTextField(
+                            value = displayName,
+                            onValueChange = { displayName = it.take(60) },
+                            label = { Text("Your Name") },
+                            placeholder = { Text("e.g. Ekene") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = HaufaBluePrimary
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("display_name_input")
+                        )
+
+                        OutlinedTextField(
+                            value = phoneNumber,
+                            onValueChange = { phoneNumber = it.take(24) },
+                            label = { Text("Phone Number (optional)") },
+                            placeholder = { Text("+1 555 123 4567") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Phone,
+                                    contentDescription = null,
+                                    tint = HaufaBluePrimary
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("phone_number_input")
+                        )
+
+                        OutlinedTextField(
+                            value = aboutText,
+                            onValueChange = { aboutText = it.take(140) },
+                            label = { Text("About (optional)") },
+                            maxLines = 2,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("about_input")
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Button(
+                            onClick = {
+                                onSetupComplete(
+                                    displayName.trim(),
+                                    phoneNumber.trim().takeIf { it.isNotBlank() },
+                                    aboutText.trim()
+                                )
+                            },
+                            enabled = displayName.isNotBlank() && !isCreatingProfile,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("local_continue_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HaufaBluePrimary,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            if (isCreatingProfile) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Creating profile...")
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.continue_to_haufa),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
                     }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = HaufaOutline)
-                    Text(
-                        text = "  OR  ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = HaufaTextSecondary
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = HaufaOutline)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                OutlinedButton(
-                    onClick = { showPhoneAuth = !showPhoneAuth },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("toggle_phone_auth_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, HaufaBluePrimary)
+                Surface(
+                    color = HaufaBlueContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Phone,
-                        contentDescription = "Phone authentication",
-                        tint = HaufaBluePrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (showPhoneAuth) "Hide Phone Number Sign-In" else "Verify with Phone Number (OTP)",
-                        color = HaufaBluePrimary
-                    )
-                }
-
-                AnimatedVisibility(visible = showPhoneAuth) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
-                        border = BorderStroke(1.dp, HaufaOutline)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Phone Number Verification",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Enter your phone number to receive a 6-digit SMS code. If a verification browser window opens, let it complete instead of closing it.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = HaufaTextSecondary
-                            )
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = countryCode,
-                                    onValueChange = { countryCode = it.take(5) },
-                                    label = { Text("Code") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                    modifier = Modifier
-                                        .width(92.dp)
-                                        .testTag("country_code_input")
-                                )
-                                OutlinedTextField(
-                                    value = phoneInput,
-                                    onValueChange = { phoneInput = it.filter { ch -> ch.isDigit() }.take(15) },
-                                    label = { Text("Phone number") },
-                                    placeholder = { Text("5551234567") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("phone_number_input")
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            val state = phoneState
-                            if (state is PhoneVerificationState.Idle ||
-                                state is PhoneVerificationState.Error ||
-                                state is PhoneVerificationState.SendingCode
-                            ) {
-                                Button(
-                                    onClick = {
-                                        val activity = context.findActivity()
-                                        if (activity != null) {
-                                            val cleanCode = countryCode.trim().let { if (it.startsWith("+")) it else "+$it" }
-                                            PhoneAuthHelper.startPhoneVerification(
-                                                activity = activity,
-                                                phoneNumber = "$cleanCode$phoneInput",
-                                                onStateChanged = { newState ->
-                                                    phoneState = newState
-                                                    if (newState is PhoneVerificationState.CodeSent) {
-                                                        resendSeconds = 60
-                                                    }
-                                                },
-                                                onAutoSignedIn = onAuthSuccess
-                                            )
-                                        }
-                                    },
-                                    enabled = state !is PhoneVerificationState.SendingCode && phoneInput.length >= 6,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("send_otp_button"),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    if (state is PhoneVerificationState.SendingCode) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            color = Color.White,
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Sending SMS code...")
-                                    } else {
-                                        Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Send OTP Code")
-                                    }
-                                }
-                            }
-
-                            if (state is PhoneVerificationState.CodeSent || state is PhoneVerificationState.VerifyingOtp) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Surface(
-                                    color = HaufaBlueContainer,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "OTP sent to $countryCode$phoneInput. Enter the 6-digit code below.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = HaufaBluePrimary,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                OutlinedTextField(
-                                    value = otpCode,
-                                    onValueChange = { otpCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                                    label = { Text("6-digit OTP code") },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                                        fontFamily = JetBrainsMonoFamily
-                                    ),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("otp_code_input")
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                val sentState = state as? PhoneVerificationState.CodeSent
-                                Button(
-                                    onClick = {
-                                        if (sentState != null) {
-                                            phoneState = PhoneVerificationState.VerifyingOtp
-                                            scope.launch {
-                                                PhoneAuthHelper.verifyOtpCode(sentState.verificationId, otpCode)
-                                                    .onSuccess {
-                                                        phoneState = PhoneVerificationState.Verified
-                                                        onAuthSuccess()
-                                                    }
-                                                    .onFailure { e ->
-                                                        phoneState = PhoneVerificationState.Error(
-                                                            e.localizedMessage ?: "Invalid OTP code"
-                                                        )
-                                                    }
-                                            }
-                                        }
-                                    },
-                                    enabled = state !is PhoneVerificationState.VerifyingOtp && otpCode.length == 6,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("verify_otp_button"),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    if (state is PhoneVerificationState.VerifyingOtp) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            color = Color.White,
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Verifying OTP...")
-                                    } else {
-                                        Text("Verify & Continue")
-                                    }
-                                }
-
-                                if (sentState != null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TextButton(
-                                            onClick = { phoneState = PhoneVerificationState.Idle },
-                                            modifier = Modifier.testTag("change_phone_button")
-                                        ) {
-                                            Text("Change number")
-                                        }
-                                        TextButton(
-                                            onClick = {
-                                                val activity = context.findActivity() ?: return@TextButton
-                                                val cleanCode = countryCode.trim().let { if (it.startsWith("+")) it else "+$it" }
-                                                PhoneAuthHelper.startPhoneVerification(
-                                                    activity = activity,
-                                                    phoneNumber = "$cleanCode$phoneInput",
-                                                    resendToken = sentState.resendToken,
-                                                    onStateChanged = { newState ->
-                                                        phoneState = newState
-                                                        if (newState is PhoneVerificationState.CodeSent) {
-                                                            resendSeconds = 60
-                                                        }
-                                                    },
-                                                    onAutoSignedIn = onAuthSuccess
-                                                )
-                                            },
-                                            enabled = resendSeconds == 0,
-                                            modifier = Modifier.testTag("resend_otp_button")
-                                        ) {
-                                            Text(
-                                                if (resendSeconds > 0) "Resend in ${resendSeconds}s"
-                                                else "Resend code"
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (state is PhoneVerificationState.Verified) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = "Verified",
-                                        tint = HaufaOnlineGreen
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Phone number verified!",
-                                        color = HaufaOnlineGreen,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-
-                            if (state is PhoneVerificationState.Error) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = state.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFB91C1C)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = HaufaBluePrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Private chats, voice and video calls, and status updates in one place.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HaufaBluePrimary
+                        )
                     }
                 }
             }

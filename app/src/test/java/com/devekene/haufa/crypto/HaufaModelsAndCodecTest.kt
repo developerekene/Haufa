@@ -33,14 +33,15 @@ class HaufaModelsAndCodecTest {
     }
 
     @Test
-    fun `firestore models provide zero-arg defaults for safe deserialization`() {
+    fun `local models provide clean defaults`() {
         val user = UserProfile()
         val chat = ChatRoom()
         val msg = ChatMessage()
 
         assertEquals("", user.id)
-        assertTrue(user.discoverable)
-        assertTrue(chat.encryptionEnabled)
+        assertEquals("Hey there! I am using Haufa.", user.about)
+        assertEquals("DIRECT", chat.chatType)
         assertEquals("", msg.id)
+        assertEquals("READ", msg.deliveryStatus)
     }
 }

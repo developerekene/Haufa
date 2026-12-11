@@ -1,11 +1,8 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -20,40 +17,6 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-    val hasGoogleServicesWebClientId = listOf(
-      "google-services.json",
-      "src/debug/google-services.json",
-      "src/release/google-services.json"
-    ).any { relPath ->
-      runCatching {
-        val text = providers.fileContents(layout.projectDirectory.file(relPath)).asText.orNull
-          ?: return@runCatching false
-        val root = groovy.json.JsonSlurper().parseText(text) as? Map<*, *>
-          ?: return@runCatching false
-        val clients = root["client"] as? List<*> ?: return@runCatching false
-        clients.any { clientObj ->
-          val client = clientObj as? Map<*, *> ?: return@any false
-          val clientInfo = client["client_info"] as? Map<*, *>
-          val androidInfo = clientInfo?.get("android_client_info") as? Map<*, *>
-          val pkg = androidInfo?.get("package_name") as? String
-          if (pkg != applicationId) return@any false
-          val oauthClients = (client["oauth_client"] as? List<*>).orEmpty()
-          val services = client["services"] as? Map<*, *>
-          val appInvite = services?.get("appinvite_service") as? Map<*, *>
-          val otherClients = (appInvite?.get("other_platform_oauth_client") as? List<*>).orEmpty()
-          (oauthClients + otherClients).any { oauthObj ->
-            val oauth = oauthObj as? Map<*, *> ?: return@any false
-            val clientType = (oauth["client_type"] as? Number)?.toInt()
-            val clientId = oauth["client_id"] as? String
-            clientType == 3 && !clientId.isNullOrBlank()
-          }
-        }
-      }.getOrDefault(false)
-    }
-    if (!hasGoogleServicesWebClientId) {
-      resValue("string", "default_web_client_id", "")
-    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -110,16 +73,13 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
+  // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   // implementation(libs.androidx.camera.camera2)
@@ -143,13 +103,13 @@ dependencies {
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
-  implementation(libs.firebase.firestore)
-  implementation(libs.firebase.auth)
-  implementation(libs.firebase.messaging)
-  implementation(libs.androidx.work.runtime.ktx)
-  implementation(libs.androidx.credentials)
-  implementation(libs.androidx.credentials.play.services)
-  implementation(libs.googleid)
+  // implementation(libs.firebase.firestore)
+  // implementation(libs.firebase.auth)
+  // implementation(libs.firebase.messaging)
+  // implementation(libs.androidx.work.runtime.ktx)
+  // implementation(libs.androidx.credentials)
+  // implementation(libs.androidx.credentials.play.services)
+  // implementation(libs.googleid)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

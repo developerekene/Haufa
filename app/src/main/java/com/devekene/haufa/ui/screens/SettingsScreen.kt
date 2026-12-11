@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -95,7 +94,6 @@ fun SettingsScreen(
     var nameInput by remember(profile?.displayName) { mutableStateOf(profile?.displayName ?: "") }
     var aboutInput by remember(profile?.about) { mutableStateOf(profile?.about ?: "Hey there! I am using Haufa.") }
     var phoneInput by remember(profile?.phoneNumber) { mutableStateOf(profile?.phoneNumber ?: "") }
-    var discoverable by remember(profile?.discoverable) { mutableStateOf(profile?.discoverable ?: true) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -168,7 +166,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = profile?.email ?: profile?.phoneNumber ?: viewModel.currentUserId,
+                                    text = profile?.phoneNumber ?: profile?.about ?: "Haufa Member",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = HaufaTextSecondary
                                 )
@@ -206,28 +204,9 @@ fun SettingsScreen(
                                 .testTag("settings_phone_input")
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Discoverable in Directory", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    "Allow contacts to find your public key",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HaufaTextSecondary
-                                )
-                            }
-                            Switch(
-                                checked = discoverable,
-                                onCheckedChange = { discoverable = it }
-                            )
-                        }
-
                         Button(
                             onClick = {
-                                viewModel.updateProfile(nameInput, aboutInput, phoneInput, discoverable)
+                                viewModel.updateProfile(nameInput, aboutInput, phoneInput)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -242,7 +221,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Shareable Haufa ID & Public Key
+                // Local Identity & Safety Key
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = HaufaBlueContainer),
@@ -256,13 +235,13 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Key, contentDescription = null, tint = HaufaBluePrimary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Your Haufa ID & E2E Public Key",
+                                text = "Your Haufa ID & Safety Key",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = HaufaBluePrimary
                             )
                         }
                         Text(
-                            text = "Share your Haufa ID so friends can add you and verify your security code:",
+                            text = "Share your Haufa ID or verify your security key fingerprint:",
                             style = MaterialTheme.typography.bodySmall,
                             color = HaufaTextSecondary
                         )
@@ -283,11 +262,11 @@ fun SettingsScreen(
                                 IconButton(
                                     onClick = {
                                         clipboard.setText(AnnotatedString(viewModel.currentUserId))
-                                        scope.launch { snackbarHostState.showSnackbar("Haufa ID copied") }
+                                        scope.launch { snackbarHostState.showSnackbar("Profile ID copied") }
                                     },
                                     modifier = Modifier.testTag("copy_haufa_id_button")
                                 ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy Haufa ID", tint = HaufaBluePrimary)
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy Profile ID", tint = HaufaBluePrimary)
                                 }
                             }
                         }
@@ -299,7 +278,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Notifications & Offline Storage
+                // Preferences & Local Storage
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -322,7 +301,7 @@ fun SettingsScreen(
                                 Icon(Icons.Filled.Notifications, contentDescription = null, tint = HaufaBluePrimary)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
-                                    Text("Push Notifications", style = MaterialTheme.typography.bodyLarge)
+                                    Text("Notifications", style = MaterialTheme.typography.bodyLarge)
                                     Text(
                                         "Alert on new encrypted messages & calls",
                                         style = MaterialTheme.typography.bodySmall,
@@ -352,7 +331,7 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Read Receipts (Blue Ticks)", style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "Send and view double-blue read checkmarks",
+                                    "Show double-blue read checkmarks on messages",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = HaufaTextSecondary
                                 )
@@ -361,19 +340,6 @@ fun SettingsScreen(
                                 checked = readReceiptsEnabled,
                                 onCheckedChange = { viewModel.setReadReceiptsEnabled(it) }
                             )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Storage, contentDescription = null, tint = HaufaBluePrimary)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text("Offline Storage Active", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    "Room local database + Firestore offline persistence enabled",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HaufaTextSecondary
-                                )
-                            }
                         }
                     }
                 }
@@ -390,7 +356,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out")
+                    Text("Switch Profile")
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
